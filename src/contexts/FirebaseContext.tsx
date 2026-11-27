@@ -1,0 +1,254 @@
+import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
+import {
+  sanitizeText,
+  USER_LIMITS,
+  type UserPrivate,
+  type UserPublic,
+} from '../types/property';
+
+const BOOTSTRAPPED_ADMIN_EMAIL = 'manokornsawangbun@gmail.com';
+
+interface FirebaseContextValue {
+  user: User | null;
+  userPublic: UserPublic | null;
+  userPrivate: UserPrivate | null;
+  authReady: boolean;
+  isAdmin: boolean;
+  isSigningIn: boolean;
+  authError: string | null;
+  clearAuthError: () => void;
+  signInWithGoogle: () => Promise<void>;
+  signOutUser: () => Promise<void>;
+  updatePrivateContact: (phone: string, preferredProvince: string) => Promise<void>;
+}
+
+const FirebaseContext = createContext<FirebaseContextValue | undefined>(undefined);
+
+export function FirebaseProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [userPublic, setUserPublic] = useState<UserPublic | null>(null);
+  const [userPrivate, setUserPrivate] = useState<UserPrivate | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isAdminDoc, setIsAdminDoc] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const ensureUserProfiles = useCallback(async (firebaseUser: User) => {
+    const publicRef = doc(db, 'users', firebaseUser.uid);
+    const privateRef = doc(db, 'users', firebaseUser.uid, 'private', 'info');
+
+    const safeName = sanitizeText(
+      firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'สมาชิก Mod-Property',
+      USER_LIMITS.displayNameMax
+    );
+    const safePhoto = sanitizeText(firebaseUser.photoURL || '', USER_LIMITS.photoUrlMax);
+    const safeEmail = sanitizeText(firebaseUser.email || '', 120);
+
+    try {
+      const publicSnap = await getDoc(publicRef);
+      if (!publicSnap.exists()) {
+        await setDoc(publicRef, {
+          uid: firebaseUser.uid,
+          displayName: safeName,
+          photoURL: safePhoto,
+          role: 'member',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(publicRef, {
+          displayName: safeName,
+          photoURL: safePhoto,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}`);
+    }
+
+    try {
+      const privateSnap = await getDoc(privateRef);
+      if (!privateSnap.exists()) {
+        await setDoc(privateRef, {
+          uid: firebaseUser.uid,
+          email: safeEmail,
+          phone: '',
+          preferredProvince: '',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(privateRef, {
+          email: safeEmail,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}/private/info`);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      if (!nextUser) {
+        setUserPublic(null);
+        setUserPrivate(null);
+        setIsAdminDoc(false);
+        setAuthReady(true);
+        return;
+      }
+
+      setAuthReady(true);
+      if (nextUser.emailVerified) {
+        try {
+          await ensureUserProfiles(nextUser);
+        } catch (err) {
+          console.error('Profile sync failed:', err);
+        }
+      }
+    });
+
+    return () => unsubscribe();
+  }, [ensureUserProfiles]);
+
+  useEffect(() => {
+    if (!authReady || !user) return;
+
+    const publicRef = doc(db, 'users', user.uid);
+    const privateRef = doc(db, 'users', user.uid, 'private', 'info');
+    const adminRef = doc(db, 'admins', user.uid);
+
+    const unsubPublic = onSnapshot(
+      publicRef,
+      (snap) => {
+        if (snap.exists()) {
+          setUserPublic(snap.data() as UserPublic);
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `users/${user.uid}`)
+    );
+
+    const unsubPrivate = onSnapshot(
+      privateRef,
+      (snap) => {
+        if (snap.exists()) {
+          setUserPrivate(snap.data() as UserPrivate);
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `users/${user.uid}/private/info`)
+    );
+
+    const unsubAdmin = onSnapshot(
+      adminRef,
+      (snap) => {
+        setIsAdminDoc(snap.exists());
+      },
+      () => {
+        setIsAdminDoc(false);
+      }
+    );
+
+    return () => {
+      unsubPublic();
+      unsubPrivate();
+      unsubAdmin();
+    };
+  }, [authReady, user]);
+
+  const signInWithGoogle = useCallback(async () => {
+    setAuthError(null);
+    setIsSigningIn(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error: unknown) {
+      const code = (error as { code?: string })?.code;
+      if (code === 'auth/popup-closed-by-user') {
+        setAuthError('คุณปิดหน้าต่างเข้าสู่ระบบ Google ก่อนดำเนินการเสร็จสิ้น');
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('เบราว์เซอร์บล็อกป๊อปอัป กรุณาอนุญาตป๊อปอัปเพื่อเข้าสู่ระบบด้วย Gmail');
+      } else {
+        setAuthError('ไม่สามารถเข้าสู่ระบบด้วย Google ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง');
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, []);
+
+  const signOutUser = useCallback(async () => {
+    setAuthError(null);
+    await signOut(auth);
+  }, []);
+
+  const updatePrivateContact = useCallback(
+    async (phone: string, preferredProvince: string) => {
+      if (!user) return;
+      const privateRef = doc(db, 'users', user.uid, 'private', 'info');
+      try {
+        await updateDoc(privateRef, {
+          email: sanitizeText(user.email || '', 120),
+          phone: sanitizeText(phone, USER_LIMITS.phoneMax),
+          preferredProvince: sanitizeText(preferredProvince, USER_LIMITS.preferredProvinceMax),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/private/info`);
+      }
+    },
+    [user]
+  );
+
+  const isAdmin = Boolean(
+    user &&
+      user.emailVerified &&
+      (isAdminDoc || user.email === BOOTSTRAPPED_ADMIN_EMAIL || userPublic?.role === 'admin')
+  );
+
+  return (
+    <FirebaseContext.Provider
+      value={{
+        user,
+        userPublic,
+        userPrivate,
+        authReady,
+        isAdmin,
+        isSigningIn,
+        authError,
+        clearAuthError: () => setAuthError(null),
+        signInWithGoogle,
+        signOutUser,
+        updatePrivateContact,
+      }}
+    >
+      {children}
+    </FirebaseContext.Provider>
+  );
+}
+
+export function useFirebase(): FirebaseContextValue {
+  const ctx = useContext(FirebaseContext);
+  if (!ctx) {
+    throw new Error('useFirebase must be used inside FirebaseProvider');
+  }
+  return ctx;
+}

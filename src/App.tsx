@@ -1,0 +1,661 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { APIProvider } from '@vis.gl/react-google-maps';
+import { Building2, Plus, Trash2 } from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { HeroSection } from './components/HeroSection';
+import { InquiriesAndProfileView } from './components/InquiriesAndProfileView';
+import { Navbar, type AppView } from './components/Navbar';
+import { PropertyCard } from './components/PropertyCard';
+import { PropertyDetailModal } from './components/PropertyDetailModal';
+import { PropertyFormModal } from './components/PropertyFormModal';
+import { FirebaseProvider, useFirebase } from './contexts/FirebaseContext';
+import { useModPropertyData, type PropertyFormInput } from './hooks/useModPropertyData';
+import {
+  formatTHB,
+  PROPERTY_TYPE_LABELS,
+  type PropertyListing,
+  type PropertyType,
+} from './types/property';
+import { getGoogleMapsApiKey } from './utils/mapsQuota';
+
+type SortOption = 'newest' | 'price-asc' | 'price-desc' | 'area-desc';
+
+function ModPropertyApp() {
+  const { user, authError, clearAuthError, signInWithGoogle } = useFirebase();
+  const {
+    properties,
+    favorites,
+    buyerInquiries,
+    sellerInquiries,
+    loadingProperties,
+    isSeeding,
+    seedStarterCatalog,
+    createProperty,
+    updateProperty,
+    updatePropertyLocation,
+    updatePropertyStatus,
+    deleteProperty,
+    toggleFavorite,
+    createInquiry,
+    updateInquiryStatus,
+  } = useModPropertyData();
+
+  const [activeView, setActiveView] = useState<AppView>('catalog');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedType, setSelectedType] = useState<PropertyType | 'all'>('all');
+  const [selectedProvince, setSelectedProvince] = useState<string>('all');
+  const [onlyMine, setOnlyMine] = useState(false);
+  const [sortBy, setSortBy] = useState<SortOption>('newest');
+
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('property');
+  });
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingProperty, setEditingProperty] = useState<PropertyListing | null>(null);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (selectedPropertyId) {
+      url.searchParams.set('property', selectedPropertyId);
+    } else {
+      url.searchParams.delete('property');
+    }
+    window.history.replaceState({}, '', url.toString());
+  }, [selectedPropertyId]);
+
+  const catalogRef = useRef<HTMLElement>(null);
+
+  const provinces = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of properties) {
+      if (p.province) set.add(p.province);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [properties]);
+
+  const favoriteIds = useMemo(
+    () => new Set(favorites.map((f) => f.propertyId)),
+    [favorites]
+  );
+
+  const filteredProperties = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = properties.filter((p) => {
+      if (onlyMine && user && p.ownerId !== user.uid) return false;
+      if (selectedType !== 'all' && p.propertyType !== selectedType) return false;
+      if (selectedProvince !== 'all' && p.province !== selectedProvince) return false;
+      if (q) {
+        const haystack = `${p.title} ${p.district} ${p.province} ${p.addressSummary} ${p.description}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'price-asc') return a.price - b.price;
+      if (sortBy === 'price-desc') return b.price - a.price;
+      if (sortBy === 'area-desc') return b.areaSqm - a.areaSqm;
+      return (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0);
+    });
+  }, [properties, onlyMine, user, selectedType, selectedProvince, searchQuery, sortBy]);
+
+  const featuredProperty = useMemo(
+    () => properties.find((p) => p.featured) || properties[0],
+    [properties]
+  );
+
+  const selectedProperty = useMemo(
+    () => properties.find((p) => p.id === selectedPropertyId) || null,
+    [properties, selectedPropertyId]
+  );
+
+  const totalAvailable = useMemo(
+    () => properties.filter((p) => p.status === 'available').length,
+    [properties]
+  );
+
+  const totalPortfolioValue = useMemo(
+    () => properties.reduce((acc, p) => acc + p.price, 0),
+    [properties]
+  );
+
+  const userListingCount = useMemo(
+    () => (user ? properties.filter((p) => p.ownerId === user.uid).length : 0),
+    [properties, user]
+  );
+
+  const pendingInquiriesCount = useMemo(
+    () =>
+      [...buyerInquiries, ...sellerInquiries].filter((i) => i.status === 'pending').length,
+    [buyerInquiries, sellerInquiries]
+  );
+
+  function handleExploreCatalog() {
+    setActiveView('catalog');
+    setTimeout(() => {
+      catalogRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 50);
+  }
+
+  async function handleFavoriteClick(property: PropertyListing) {
+    if (!user) {
+      await signInWithGoogle();
+      return;
+    }
+    await toggleFavorite(property);
+  }
+
+  async function handleSaveProperty(input: PropertyFormInput, editingId?: string) {
+    if (editingId) {
+      await updateProperty(editingId, input);
+    } else {
+      const newId = await createProperty(input);
+      setSelectedPropertyId(newId);
+    }
+  }
+
+  return (
+    <div id="top" className="min-h-screen flex flex-col bg-[#FAFAF8] text-zinc-900">
+      <Navbar
+        activeView={activeView}
+        onNavigate={(view) => {
+          setActiveView(view);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onOpenCreateProperty={() => {
+          setEditingProperty(null);
+          setFormOpen(true);
+        }}
+        favoritesCount={favorites.length}
+        pendingInquiriesCount={pendingInquiriesCount}
+      />
+
+      {authError && (
+        <div className="bg-red-50 border-b border-red-200 px-6 py-2.5">
+          <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-4 text-xs text-red-800">
+            <span>{authError}</span>
+            <button
+              type="button"
+              onClick={clearAuthError}
+              className="font-medium underline cursor-pointer shrink-0"
+            >
+              ปิดข้อความ
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="flex-1">
+        {activeView === 'catalog' && (
+          <>
+            <HeroSection
+              featuredProperty={featuredProperty}
+              totalAvailable={totalAvailable}
+              totalPortfolioValue={totalPortfolioValue}
+              provinceCount={provinces.length}
+              userListingCount={userListingCount}
+              searchQuery={searchQuery}
+              onSearchQueryChange={setSearchQuery}
+              selectedType={selectedType}
+              onSelectedTypeChange={setSelectedType}
+              onExploreCatalog={handleExploreCatalog}
+              onOpenFeatured={(p) => setSelectedPropertyId(p.id)}
+              onOpenCreateProperty={() => {
+                setEditingProperty(null);
+                setFormOpen(true);
+              }}
+            />
+
+            {/* Featured Collection Grid */}
+            <section ref={catalogRef} className="max-w-[1200px] mx-auto px-6 py-8 space-y-8">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+                <div className="space-y-1">
+                  <h2 className="text-2xl font-semibold text-zinc-900">
+                    โครงการและอสังหาริมทรัพย์คัดสรร
+                  </h2>
+                  <p className="text-sm text-zinc-500">
+                    แสดง {filteredProperties.length} รายการจากฐานข้อมูล Mod-Property
+                  </p>
+                </div>
+
+                {/* Filter Controls Bar */}
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-1 p-1 bg-stone-200/70 rounded-lg overflow-x-auto max-w-full">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedType('all')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                        selectedType === 'all'
+                          ? 'bg-white text-zinc-900 shadow-sm'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                    >
+                      ทั้งหมด
+                    </button>
+                    {(Object.keys(PROPERTY_TYPE_LABELS) as PropertyType[]).map((typeKey) => (
+                      <button
+                        key={typeKey}
+                        type="button"
+                        onClick={() => setSelectedType(typeKey)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                          selectedType === typeKey
+                            ? 'bg-white text-zinc-900 shadow-sm'
+                            : 'text-zinc-600 hover:text-zinc-900'
+                        }`}
+                      >
+                        {PROPERTY_TYPE_LABELS[typeKey]}
+                      </button>
+                    ))}
+                  </div>
+
+                  {provinces.length > 0 && (
+                    <select
+                      aria-label="กรองตามจังหวัด"
+                      value={selectedProvince}
+                      onChange={(e) => setSelectedProvince(e.target.value)}
+                      className="px-3 py-2 text-xs font-medium bg-white border border-stone-200 rounded-lg text-zinc-700"
+                    >
+                      <option value="all">ทุกจังหวัด</option>
+                      {provinces.map((prov) => (
+                        <option key={prov} value={prov}>
+                          {prov}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <select
+                    aria-label="เรียงลำดับ"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as SortOption)}
+                    className="px-3 py-2 text-xs font-medium bg-white border border-stone-200 rounded-lg text-zinc-700"
+                  >
+                    <option value="newest">เรียงตาม: ใหม่ล่าสุด</option>
+                    <option value="price-asc">ราคา: ต่ำไปสูง</option>
+                    <option value="price-desc">ราคา: สูงไปต่ำ</option>
+                    <option value="area-desc">พื้นที่ใช้สอยมากสุด</option>
+                  </select>
+
+                  {user && (
+                    <button
+                      type="button"
+                      onClick={() => setOnlyMine((prev) => !prev)}
+                      className={`px-3 py-2 text-xs font-medium rounded-lg border whitespace-nowrap transition-colors cursor-pointer ${
+                        onlyMine
+                          ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                          : 'bg-white text-zinc-700 border-stone-200 hover:border-stone-300'
+                      }`}
+                    >
+                      เฉพาะประกาศของฉัน
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {loadingProperties || isSeeding ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                  {[1, 2, 3].map((n) => (
+                    <div
+                      key={n}
+                      className="bg-white border border-stone-200 rounded-xl overflow-hidden animate-pulse"
+                    >
+                      <div className="aspect-[4/3] bg-stone-200" />
+                      <div className="p-5 space-y-3">
+                        <div className="h-3 w-1/2 bg-stone-200 rounded" />
+                        <div className="h-5 w-3/4 bg-stone-200 rounded" />
+                        <div className="h-4 w-1/3 bg-stone-200 rounded pt-2" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : filteredProperties.length === 0 ? (
+                <div className="bg-white border border-stone-200 rounded-xl p-12 text-center space-y-4">
+                  <Building2 className="w-10 h-10 text-zinc-400 mx-auto stroke-[1.5]" />
+                  <div className="space-y-1">
+                    <h3 className="text-lg font-semibold text-zinc-900">
+                      {properties.length === 0
+                        ? 'ยังไม่มีประกาศในฐานข้อมูล Firebase'
+                        : 'ไม่พบอสังหาริมทรัพย์ที่ตรงกับเงื่อนไขการค้นหา'}
+                    </h3>
+                    <p className="text-sm text-zinc-500 max-w-md mx-auto">
+                      {properties.length === 0
+                        ? 'เข้าสู่ระบบด้วยบัญชี Google (Gmail) เพื่อลงประกาศขายอสังหาริมทรัพย์ หรือโหลดโครงการตัวอย่างเข้าสู่ฐานข้อมูล Mod-Property'
+                        : 'ลองเปลี่ยนคำค้นหา ประเภทอสังหาริมทรัพย์ หรือล้างตัวกรองเพื่อดูรายการทั้งหมด'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                    {properties.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setSelectedType('all');
+                          setSelectedProvince('all');
+                          setOnlyMine(false);
+                        }}
+                        className="px-4 py-2 text-sm font-medium bg-stone-100 hover:bg-stone-200 text-zinc-900 rounded-lg cursor-pointer"
+                      >
+                        แสดงประกาศทั้งหมด
+                      </button>
+                    ) : user ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void seedStarterCatalog()}
+                          className="px-5 py-2.5 text-sm font-medium bg-[#1B4332] text-white rounded-lg hover:bg-[#143326] cursor-pointer"
+                        >
+                          นำเข้าโครงการตัวอย่าง 6 รายการลง Firebase
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingProperty(null);
+                            setFormOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-medium bg-white border border-stone-300 text-zinc-900 rounded-lg hover:bg-stone-50 cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>ลงประกาศใหม่ด้วยตนเอง</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void signInWithGoogle()}
+                        className="px-5 py-2.5 text-sm font-medium bg-[#1B4332] text-white rounded-lg hover:bg-[#143326] cursor-pointer"
+                      >
+                        เข้าสู่ระบบด้วย Gmail เพื่อเริ่มต้น
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                  {filteredProperties.map((property) => (
+                    <PropertyCard
+                      key={property.id}
+                      property={property}
+                      isFavorited={favoriteIds.has(property.id)}
+                      onSelect={(p) => setSelectedPropertyId(p.id)}
+                      onToggleFavorite={(p) => void handleFavoriteClick(p)}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Editorial Value Proposition Section */}
+            <section className="max-w-[1200px] mx-auto px-6 py-16">
+              <div className="border-t border-stone-200 pt-12 grid grid-cols-1 md:grid-cols-3 gap-10">
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-[#8C6D46]">01. คัดกรองคุณภาพ</p>
+                  <h3 className="text-base font-semibold text-zinc-900">
+                    ข้อมูลอสังหาฯ โปร่งใสและตรวจสอบได้
+                  </h3>
+                  <p className="text-sm text-zinc-600 leading-relaxed">
+                    ทุกรายการระบุพื้นที่ใช้สอย ขนาดที่ดิน และสถานะการขายอย่างชัดเจน พร้อมเครื่องมือคำนวณค่างวดผ่อนชำระเบื้องต้น
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-[#8C6D46]">02. ยืนยันตัวตนด้วย Gmail</p>
+                  <h3 className="text-base font-semibold text-zinc-900">
+                    ปลอดภัยด้วยการแยกข้อมูลส่วนบุคคล
+                  </h3>
+                  <p className="text-sm text-zinc-600 leading-relaxed">
+                    เข้าสู่ระบบรวดเร็วด้วยบัญชี Google พร้อมแยกจัดเก็บข้อมูลติดต่อส่วนตัวและคำขอนัดชมอย่างรัดกุมในฐานข้อมูล Firebase
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-[#8C6D46]">03. จัดการประกาศครบวงจร</p>
+                  <h3 className="text-base font-semibold text-zinc-900">
+                    ลงขาย อัปเดตสถานะ และนัดชมแบบเรียลไทม์
+                  </h3>
+                  <p className="text-sm text-zinc-600 leading-relaxed">
+                    เจ้าของทรัพย์สามารถลงประกาศ แก้ไขราคา เปลี่ยนสถานะเป็นติดจองหรือขายแล้ว และยืนยันวันนัดชมได้ทันที
+                  </p>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+
+        {activeView === 'favorites' && (
+          <section className="max-w-[1200px] mx-auto px-6 py-10 space-y-6">
+            <div className="border-b border-stone-200 pb-4">
+              <h2 className="text-2xl font-semibold text-zinc-900">รายการโปรดที่บันทึกไว้</h2>
+              <p className="text-sm text-zinc-500 mt-0.5">
+                รวบรวมอสังหาริมทรัพย์ที่คุณสนใจไว้เปรียบเทียบและนัดหมายเข้าชม
+              </p>
+            </div>
+
+            {!user ? (
+              <div className="bg-white border border-stone-200 rounded-xl p-10 text-center max-w-xl mx-auto space-y-4">
+                <h3 className="text-lg font-semibold text-zinc-900">
+                  เข้าสู่ระบบด้วย Gmail เพื่อดูรายการโปรด
+                </h3>
+                <p className="text-sm text-zinc-600">
+                  บันทึกโครงการที่คุณสนใจไว้ในบัญชีส่วนตัวเพื่อเข้าถึงได้จากทุกอุปกรณ์
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void signInWithGoogle()}
+                  className="px-6 py-2.5 bg-[#1B4332] text-white text-sm font-medium rounded-lg hover:bg-[#143326] cursor-pointer"
+                >
+                  เข้าสู่ระบบด้วย Gmail
+                </button>
+              </div>
+            ) : favorites.length === 0 ? (
+              <div className="bg-white border border-stone-200 rounded-xl p-12 text-center space-y-3">
+                <p className="text-base font-medium text-zinc-900">
+                  ยังไม่มีรายการโปรดที่บันทึกไว้
+                </p>
+                <p className="text-sm text-zinc-500">
+                  กดไอคอนหัวใจบนการ์ดโครงการเพื่อบันทึกไว้กลับมาดูภายหลัง
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('catalog')}
+                  className="px-5 py-2.5 bg-[#1B4332] text-white text-sm font-medium rounded-lg hover:bg-[#143326] cursor-pointer"
+                >
+                  สำรวจโครงการทั้งหมด
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                {favorites.map((fav) => {
+                  const fullProp = properties.find((p) => p.id === fav.propertyId);
+                  if (fullProp) {
+                    return (
+                      <PropertyCard
+                        key={fav.propertyId}
+                        property={fullProp}
+                        isFavorited
+                        onSelect={(p) => setSelectedPropertyId(p.id)}
+                        onToggleFavorite={(p) => void toggleFavorite(p)}
+                      />
+                    );
+                  }
+                  return (
+                    <div
+                      key={fav.propertyId}
+                      className="bg-white border border-stone-200 rounded-xl overflow-hidden flex flex-col justify-between"
+                    >
+                      <div className="aspect-[4/3] bg-stone-100 overflow-hidden">
+                        <img
+                          src={fav.propertyImageUrl}
+                          alt={fav.propertyTitle}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="p-5 space-y-2">
+                        <p className="text-xs text-zinc-500">{fav.propertyDistrict}</p>
+                        <h3 className="text-base font-semibold text-zinc-900 line-clamp-1">
+                          {fav.propertyTitle}
+                        </h3>
+                        <div className="pt-2 border-t border-stone-100 flex items-center justify-between">
+                          <span className="text-base font-semibold tabular-nums text-zinc-900">
+                            {formatTHB(fav.propertyPrice)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void toggleFavorite({
+                                id: fav.propertyId,
+                              } as PropertyListing)
+                            }
+                            className="inline-flex items-center gap-1 text-xs text-red-700 hover:underline cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>นำออก</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeView === 'inquiries' && (
+          <InquiriesAndProfileView
+            buyerInquiries={buyerInquiries}
+            sellerInquiries={sellerInquiries}
+            onUpdateInquiryStatus={updateInquiryStatus}
+            onOpenPropertyById={(id) => {
+              setSelectedPropertyId(id);
+            }}
+          />
+        )}
+      </main>
+
+      <footer className="border-t border-stone-200 bg-white mt-auto">
+        <div className="max-w-[1200px] mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="font-serif text-lg font-semibold text-zinc-900">
+              Mod-Property
+            </span>
+            <span aria-hidden="true" className="text-stone-300">
+              ·
+            </span>
+            <span className="text-xs text-zinc-500">
+              © 2026 Mod-Property Real Estate
+            </span>
+          </div>
+          <div className="flex items-center gap-6 text-xs text-zinc-600">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('catalog');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="hover:text-zinc-900 cursor-pointer"
+            >
+              โครงการทั้งหมด
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProperty(null);
+                setFormOpen(true);
+              }}
+              className="hover:text-zinc-900 cursor-pointer"
+            >
+              ลงประกาศขาย
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('inquiries');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="hover:text-zinc-900 cursor-pointer"
+            >
+              นัดชมโครงการ
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      <PropertyDetailModal
+        property={selectedProperty}
+        isFavorited={Boolean(selectedProperty && favoriteIds.has(selectedProperty.id))}
+        onClose={() => setSelectedPropertyId(null)}
+        onToggleFavorite={(p) => void handleFavoriteClick(p)}
+        onCreateInquiry={createInquiry}
+        onUpdateStatus={updatePropertyStatus}
+        onUpdateLocation={updatePropertyLocation}
+        onEditProperty={(p) => {
+          setSelectedPropertyId(null);
+          setEditingProperty(p);
+          setFormOpen(true);
+        }}
+        onDeleteProperty={deleteProperty}
+      />
+
+      <PropertyFormModal
+        isOpen={formOpen}
+        editingProperty={editingProperty}
+        onClose={() => {
+          setFormOpen(false);
+          setEditingProperty(null);
+        }}
+        onSave={handleSaveProperty}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const mapsApiKey = getGoogleMapsApiKey();
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
+  const appTree = (
+    <FirebaseProvider>
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+      <ModPropertyApp />
+    </FirebaseProvider>
+  );
+
+  return (
+    <ErrorBoundary>
+      {mapsApiKey ? (
+        <APIProvider
+          apiKey={mapsApiKey}
+          language="th"
+          region="TH"
+          libraries={['places', 'marker']}
+        >
+          {appTree}
+        </APIProvider>
+      ) : (
+        appTree
+      )}
+    </ErrorBoundary>
+  );
+}

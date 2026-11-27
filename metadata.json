@@ -1,0 +1,6 @@
+{
+  "name": "Mod-Property",
+  "description": "แพลตฟอร์มซื้อขายอสังหาริมทรัพย์คัดสรร เชื่อมต่อฐานข้อมูล Firebase Firestore และระบบเข้าสู่ระบบด้วย Google/Gmail",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
