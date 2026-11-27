@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
 import { LogOut, Menu, X } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
+import { USER_ROLE_LABELS } from '../types/property';
 
-export type AppView = 'catalog' | 'favorites' | 'inquiries';
+export type AppView = 'catalog' | 'favorites' | 'inquiries' | 'roles';
 
 interface NavbarProps {
   activeView: AppView;
@@ -19,7 +20,16 @@ export function Navbar({
   favoritesCount,
   pendingInquiriesCount,
 }: NavbarProps) {
-  const { user, userPublic, isSigningIn, signInWithGoogle, signOutUser } = useFirebase();
+  const {
+    user,
+    userPublic,
+    userRole,
+    isAdmin,
+    canManageListings,
+    isSigningIn,
+    signInWithGoogle,
+    signOutUser,
+  } = useFirebase();
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -75,13 +85,15 @@ export function Navbar({
           >
             รายการโปรด{user && favoritesCount > 0 ? ` (${favoritesCount})` : ''}
           </button>
-          <button
-            type="button"
-            onClick={onOpenCreateProperty}
-            className={navLinkClass(false)}
-          >
-            ลงประกาศขาย
-          </button>
+          {canManageListings && (
+            <button
+              type="button"
+              onClick={onOpenCreateProperty}
+              className={navLinkClass(false)}
+            >
+              ลงประกาศขาย
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onNavigate('inquiries')}
@@ -89,6 +101,15 @@ export function Navbar({
           >
             นัดชมโครงการ{user && pendingInquiriesCount > 0 ? ` (${pendingInquiriesCount})` : ''}
           </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => onNavigate('roles')}
+              className={navLinkClass(activeView === 'roles')}
+            >
+              จัดการสิทธิ์ผู้ใช้
+            </button>
+          )}
         </nav>
 
         {/* Zone 3: Single Primary Action */}
@@ -129,6 +150,17 @@ export function Navbar({
                   <div className="px-4 py-2.5 border-b border-stone-100">
                     <p className="text-sm font-medium text-zinc-900 truncate">{displayName}</p>
                     <p className="text-xs text-zinc-500 truncate">{user.email}</p>
+                    <span
+                      className={`mt-1 inline-block text-[11px] font-medium ${
+                        isAdmin
+                          ? 'text-[#1B4332]'
+                          : userRole === 'agent'
+                          ? 'text-[#8C6D46]'
+                          : 'text-zinc-500'
+                      }`}
+                    >
+                      สิทธิ์: {USER_ROLE_LABELS[userRole]}
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -138,18 +170,32 @@ export function Navbar({
                     }}
                     className="w-full text-left px-4 py-2.5 text-xs text-zinc-700 hover:bg-stone-50 transition-colors cursor-pointer"
                   >
-                    จัดการนัดชมและข้อมูลติดต่อ
+                    {canManageListings ? 'จัดการคำถามและนัดชมโครงการ' : 'คำถามและนัดชมโครงการ'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenCreateProperty();
-                    }}
-                    className="w-full text-left px-4 py-2.5 text-xs text-zinc-700 hover:bg-stone-50 transition-colors cursor-pointer"
-                  >
-                    ลงประกาศขายอสังหาริมทรัพย์
-                  </button>
+                  {canManageListings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenCreateProperty();
+                      }}
+                      className="w-full text-left px-4 py-2.5 text-xs text-zinc-700 hover:bg-stone-50 transition-colors cursor-pointer"
+                    >
+                      ลงประกาศขายอสังหาริมทรัพย์
+                    </button>
+                  )}
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onNavigate('roles');
+                      }}
+                      className="w-full text-left px-4 py-2.5 text-xs text-[#1B4332] font-medium hover:bg-stone-50 transition-colors cursor-pointer"
+                    >
+                      จัดการสิทธิ์ผู้ใช้ (Admin / Agent / ลูกค้า)
+                    </button>
+                  )}
                   <div className="border-t border-stone-100 mt-1 pt-1">
                     <button
                       type="button"
@@ -201,16 +247,18 @@ export function Navbar({
           >
             รายการโปรด{user && favoritesCount > 0 ? ` (${favoritesCount})` : ''}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              onOpenCreateProperty();
-              setMobileNavOpen(false);
-            }}
-            className="text-left py-2 text-sm font-medium text-zinc-800"
-          >
-            ลงประกาศขาย
-          </button>
+          {canManageListings && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenCreateProperty();
+                setMobileNavOpen(false);
+              }}
+              className="text-left py-2 text-sm font-medium text-zinc-800"
+            >
+              ลงประกาศขาย
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -221,6 +269,18 @@ export function Navbar({
           >
             นัดชมโครงการ
           </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                onNavigate('roles');
+                setMobileNavOpen(false);
+              }}
+              className="text-left py-2 text-sm font-medium text-[#1B4332]"
+            >
+              จัดการสิทธิ์ผู้ใช้
+            </button>
+          )}
         </div>
       )}
     </header>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { Building2, Plus, Trash2 } from 'lucide-react';
+import { AdminRolesView } from './components/AdminRolesView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HeroSection } from './components/HeroSection';
 import { InquiriesAndProfileView } from './components/InquiriesAndProfileView';
@@ -21,12 +22,22 @@ import { getGoogleMapsApiKey } from './utils/mapsQuota';
 type SortOption = 'newest' | 'price-asc' | 'price-desc' | 'area-desc';
 
 function ModPropertyApp() {
-  const { user, authError, clearAuthError, signInWithGoogle } = useFirebase();
+  const {
+    user,
+    userRole,
+    isAdmin,
+    canManageListings,
+    authError,
+    clearAuthError,
+    signInWithGoogle,
+  } = useFirebase();
   const {
     properties,
     favorites,
     buyerInquiries,
     sellerInquiries,
+    managedUsers,
+    loadingUsers,
     loadingProperties,
     isSeeding,
     seedStarterCatalog,
@@ -34,10 +45,16 @@ function ModPropertyApp() {
     updateProperty,
     updatePropertyLocation,
     updatePropertyStatus,
+    updatePropertyVisibility,
+    updateDeedPublic,
+    getPrivateDeedImages,
+    getAdminProjectSecret,
+    saveAdminProjectSecret,
     deleteProperty,
     toggleFavorite,
     createInquiry,
     updateInquiryStatus,
+    updateUserRole,
   } = useModPropertyData();
 
   const [activeView, setActiveView] = useState<AppView>('catalog');
@@ -82,7 +99,7 @@ function ModPropertyApp() {
   const filteredProperties = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = properties.filter((p) => {
-      if (onlyMine && user && p.ownerId !== user.uid) return false;
+      if (canManageListings && onlyMine && user && p.ownerId !== user.uid) return false;
       if (selectedType !== 'all' && p.propertyType !== selectedType) return false;
       if (selectedProvince !== 'all' && p.province !== selectedProvince) return false;
       if (q) {
@@ -98,7 +115,7 @@ function ModPropertyApp() {
       if (sortBy === 'area-desc') return b.areaSqm - a.areaSqm;
       return (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0);
     });
-  }, [properties, onlyMine, user, selectedType, selectedProvince, searchQuery, sortBy]);
+  }, [properties, canManageListings, onlyMine, user, selectedType, selectedProvince, searchQuery, sortBy]);
 
   const featuredProperty = useMemo(
     () => properties.find((p) => p.featured) || properties[0],
@@ -164,6 +181,7 @@ function ModPropertyApp() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onOpenCreateProperty={() => {
+          if (!canManageListings) return;
           setEditingProperty(null);
           setFormOpen(true);
         }}
@@ -195,6 +213,9 @@ function ModPropertyApp() {
               totalPortfolioValue={totalPortfolioValue}
               provinceCount={provinces.length}
               userListingCount={userListingCount}
+              buyerInquiryCount={buyerInquiries.length}
+              userRole={userRole}
+              canManageListings={canManageListings}
               searchQuery={searchQuery}
               onSearchQueryChange={setSearchQuery}
               selectedType={selectedType}
@@ -202,6 +223,7 @@ function ModPropertyApp() {
               onExploreCatalog={handleExploreCatalog}
               onOpenFeatured={(p) => setSelectedPropertyId(p.id)}
               onOpenCreateProperty={() => {
+                if (!canManageListings) return;
                 setEditingProperty(null);
                 setFormOpen(true);
               }}
@@ -277,7 +299,7 @@ function ModPropertyApp() {
                     <option value="area-desc">พื้นที่ใช้สอยมากสุด</option>
                   </select>
 
-                  {user && (
+                  {canManageListings && user && (
                     <button
                       type="button"
                       onClick={() => setOnlyMine((prev) => !prev)}
@@ -320,7 +342,9 @@ function ModPropertyApp() {
                     </h3>
                     <p className="text-sm text-zinc-500 max-w-md mx-auto">
                       {properties.length === 0
-                        ? 'เข้าสู่ระบบด้วยบัญชี Google (Gmail) เพื่อลงประกาศขายอสังหาริมทรัพย์ หรือโหลดโครงการตัวอย่างเข้าสู่ฐานข้อมูล Mod-Property'
+                        ? canManageListings
+                          ? 'คุณสามารถเริ่มสร้างประกาศใหม่เข้าสู่ฐานข้อมูล Mod-Property ได้ทันที'
+                          : 'ขณะนี้ยังไม่มีโครงการที่เผยแพร่ในระบบ กรุณารอผู้ดูแลระบบหรือนายหน้าอัปเดตรายการโครงการ'
                         : 'ลองเปลี่ยนคำค้นหา ประเภทอสังหาริมทรัพย์ หรือล้างตัวกรองเพื่อดูรายการทั้งหมด'}
                     </p>
                   </div>
@@ -339,15 +363,17 @@ function ModPropertyApp() {
                       >
                         แสดงประกาศทั้งหมด
                       </button>
-                    ) : user ? (
+                    ) : canManageListings ? (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => void seedStarterCatalog()}
-                          className="px-5 py-2.5 text-sm font-medium bg-[#1B4332] text-white rounded-lg hover:bg-[#143326] cursor-pointer"
-                        >
-                          นำเข้าโครงการตัวอย่าง 6 รายการลง Firebase
-                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => void seedStarterCatalog()}
+                            className="px-5 py-2.5 text-sm font-medium bg-[#1B4332] text-white rounded-lg hover:bg-[#143326] cursor-pointer"
+                          >
+                            นำเข้าโครงการตัวอย่าง 6 รายการลง Firebase
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -360,15 +386,7 @@ function ModPropertyApp() {
                           <span>ลงประกาศใหม่ด้วยตนเอง</span>
                         </button>
                       </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void signInWithGoogle()}
-                        className="px-5 py-2.5 text-sm font-medium bg-[#1B4332] text-white rounded-lg hover:bg-[#143326] cursor-pointer"
-                      >
-                        เข้าสู่ระบบด้วย Gmail เพื่อเริ่มต้น
-                      </button>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               ) : (
@@ -408,12 +426,12 @@ function ModPropertyApp() {
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <p className="text-xs font-medium text-[#8C6D46]">03. จัดการประกาศครบวงจร</p>
+                  <p className="text-xs font-medium text-[#8C6D46]">03. นัดชมและสอบถามโดยตรง</p>
                   <h3 className="text-base font-semibold text-zinc-900">
-                    ลงขาย อัปเดตสถานะ และนัดชมแบบเรียลไทม์
+                    ส่งคำถามและนัดเข้าชมโครงการแบบเรียลไทม์
                   </h3>
                   <p className="text-sm text-zinc-600 leading-relaxed">
-                    เจ้าของทรัพย์สามารถลงประกาศ แก้ไขราคา เปลี่ยนสถานะเป็นติดจองหรือขายแล้ว และยืนยันวันนัดชมได้ทันที
+                    ผู้สนใจสามารถเข้าชมรายละเอียดโครงการ พิกัดแผนที่ และส่งคำถามหรือนัดหมายเข้าชมถึงผู้ดูแลโครงการได้ทันที
                   </p>
                 </div>
               </div>
@@ -531,6 +549,15 @@ function ModPropertyApp() {
             }}
           />
         )}
+
+        {activeView === 'roles' && (
+          <AdminRolesView
+            managedUsers={managedUsers}
+            loadingUsers={loadingUsers}
+            onUpdateUserRole={updateUserRole}
+            onBackToCatalog={() => setActiveView('catalog')}
+          />
+        )}
       </main>
 
       <footer className="border-t border-stone-200 bg-white mt-auto">
@@ -557,16 +584,18 @@ function ModPropertyApp() {
             >
               โครงการทั้งหมด
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingProperty(null);
-                setFormOpen(true);
-              }}
-              className="hover:text-zinc-900 cursor-pointer"
-            >
-              ลงประกาศขาย
-            </button>
+            {canManageListings && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingProperty(null);
+                  setFormOpen(true);
+                }}
+                className="hover:text-zinc-900 cursor-pointer"
+              >
+                ลงประกาศขาย
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -577,6 +606,18 @@ function ModPropertyApp() {
             >
               นัดชมโครงการ
             </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('roles');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="hover:text-zinc-900 cursor-pointer"
+              >
+                จัดการสิทธิ์ผู้ใช้
+              </button>
+            )}
           </div>
         </div>
       </footer>
@@ -588,8 +629,15 @@ function ModPropertyApp() {
         onToggleFavorite={(p) => void handleFavoriteClick(p)}
         onCreateInquiry={createInquiry}
         onUpdateStatus={updatePropertyStatus}
+        onUpdateVisibility={updatePropertyVisibility}
+        onUpdateDeedPublic={updateDeedPublic}
+        loadPrivateDeedImages={getPrivateDeedImages}
+        loadAdminProjectSecret={getAdminProjectSecret}
+        onSaveAdminProjectSecret={saveAdminProjectSecret}
         onUpdateLocation={updatePropertyLocation}
         onEditProperty={(p) => {
+          if (!canManageListings) return;
+          if (!isAdmin && p.ownerId !== user?.uid) return;
           setSelectedPropertyId(null);
           setEditingProperty(p);
           setFormOpen(true);
@@ -600,6 +648,8 @@ function ModPropertyApp() {
       <PropertyFormModal
         isOpen={formOpen}
         editingProperty={editingProperty}
+        loadPrivateDeedImages={getPrivateDeedImages}
+        loadAdminProjectSecret={getAdminProjectSecret}
         onClose={() => {
           setFormOpen(false);
           setEditingProperty(null);

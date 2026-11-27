@@ -21,20 +21,25 @@ import {
   OperationType,
 } from '../firebase';
 import {
+  normalizeUserRole,
   sanitizeText,
   USER_LIMITS,
+  type EffectiveRole,
   type UserPrivate,
   type UserPublic,
 } from '../types/property';
 
-const BOOTSTRAPPED_ADMIN_EMAIL = 'manokornsawangbun@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'manokornsawangbun@gmail.com';
 
 interface FirebaseContextValue {
   user: User | null;
   userPublic: UserPublic | null;
   userPrivate: UserPrivate | null;
   authReady: boolean;
+  userRole: EffectiveRole;
   isAdmin: boolean;
+  isAgent: boolean;
+  canManageListings: boolean;
   isSigningIn: boolean;
   authError: string | null;
   clearAuthError: () => void;
@@ -50,7 +55,6 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [userPublic, setUserPublic] = useState<UserPublic | null>(null);
   const [userPrivate, setUserPrivate] = useState<UserPrivate | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [isAdminDoc, setIsAdminDoc] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -72,7 +76,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           uid: firebaseUser.uid,
           displayName: safeName,
           photoURL: safePhoto,
-          role: 'member',
+          role: 'customer',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -114,7 +118,6 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       if (!nextUser) {
         setUserPublic(null);
         setUserPrivate(null);
-        setIsAdminDoc(false);
         setAuthReady(true);
         return;
       }
@@ -137,7 +140,6 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 
     const publicRef = doc(db, 'users', user.uid);
     const privateRef = doc(db, 'users', user.uid, 'private', 'info');
-    const adminRef = doc(db, 'admins', user.uid);
 
     const unsubPublic = onSnapshot(
       publicRef,
@@ -159,20 +161,9 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       (err) => handleFirestoreError(err, OperationType.GET, `users/${user.uid}/private/info`)
     );
 
-    const unsubAdmin = onSnapshot(
-      adminRef,
-      (snap) => {
-        setIsAdminDoc(snap.exists());
-      },
-      () => {
-        setIsAdminDoc(false);
-      }
-    );
-
     return () => {
       unsubPublic();
       unsubPrivate();
-      unsubAdmin();
     };
   }, [authReady, user]);
 
@@ -221,8 +212,16 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const isAdmin = Boolean(
     user &&
       user.emailVerified &&
-      (isAdminDoc || user.email === BOOTSTRAPPED_ADMIN_EMAIL || userPublic?.role === 'admin')
+      user.email === BOOTSTRAPPED_ADMIN_EMAIL
   );
+  const isAgent = Boolean(
+    user &&
+      user.emailVerified &&
+      !isAdmin &&
+      userPublic?.role === 'agent'
+  );
+  const canManageListings = isAdmin || isAgent;
+  const userRole: EffectiveRole = normalizeUserRole(userPublic?.role, isAdmin);
 
   return (
     <FirebaseContext.Provider
@@ -231,7 +230,10 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         userPublic,
         userPrivate,
         authReady,
+        userRole,
         isAdmin,
+        isAgent,
+        canManageListings,
         isSigningIn,
         authError,
         clearAuthError: () => setAuthError(null),

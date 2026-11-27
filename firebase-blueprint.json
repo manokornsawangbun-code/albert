@@ -26,8 +26,8 @@
         },
         "role": {
           "type": "string",
-          "enum": ["member", "admin"],
-          "description": "Member role."
+          "enum": ["customer", "member", "agent", "admin"],
+          "description": "3-tier RBAC role (admin, agent, customer; legacy member treated as customer)."
         },
         "createdAt": {
           "type": "string",
@@ -195,7 +195,15 @@
         },
         "imageUrls": {
           "type": "array",
-          "description": "Ordered gallery of property images (1 to 6 items)."
+          "description": "Ordered gallery of property images (1 to 15 items)."
+        },
+        "deedImageUrls": {
+          "type": "array",
+          "description": "Publicly visible land title deed images when deedPublic is true (0 to 6 items)."
+        },
+        "deedPublic": {
+          "type": "boolean",
+          "description": "Whether land title deed images are permitted for public viewing."
         },
         "highlights": {
           "type": "array",
@@ -414,6 +422,46 @@
         }
       },
       "required": ["uid"]
+    },
+    "PropertyPrivateDeed": {
+      "title": "PropertyPrivateDeed",
+      "description": "Owner/Admin-only private storage for land title deed images when hidden from the general public.",
+      "type": "object",
+      "properties": {
+        "deedImageUrls": {
+          "type": "array",
+          "description": "Land title deed images (0 to 6 items)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp."
+        }
+      },
+      "required": ["deedImageUrls", "updatedAt"]
+    },
+    "PropertyPrivateAdmin": {
+      "title": "PropertyPrivateAdmin",
+      "description": "Strictly single-Admin-only special project details and confidential deed attachments.",
+      "type": "object",
+      "properties": {
+        "adminNotes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 4000,
+          "description": "Confidential project notes visible exclusively to the single Admin."
+        },
+        "adminImageUrls": {
+          "type": "array",
+          "description": "Confidential land deed or internal document images visible exclusively to the single Admin (0 to 6 items)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp."
+        }
+      },
+      "required": ["adminNotes", "adminImageUrls", "updatedAt"]
     }
   },
   "firestore": {
@@ -432,6 +480,14 @@
     "/properties/{propertyId}": {
       "schema": { "$ref": "#/entities/PropertyListing" },
       "description": "Real estate listings catalog."
+    },
+    "/properties/{propertyId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PropertyPrivateDeed" },
+      "description": "Restricted land title deed document (deed) readable only by Admin or owning Agent."
+    },
+    "/properties/{propertyId}/admin/{docId}": {
+      "schema": { "$ref": "#/entities/PropertyPrivateAdmin" },
+      "description": "Strictly single-Admin-only special project details and confidential deed images (secret)."
     },
     "/inquiries/{inquiryId}": {
       "schema": { "$ref": "#/entities/ViewingInquiry" },

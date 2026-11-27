@@ -6,13 +6,36 @@ export type PropertyStatus = 'available' | 'reserved' | 'sold';
 export type VisibilityType = 'public' | 'hidden';
 export type InquiryStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
 
+export type UserRole = 'admin' | 'agent' | 'customer' | 'member';
+export type AssignableRole = 'agent' | 'customer';
+export type EffectiveRole = 'admin' | 'agent' | 'customer';
+
+export const USER_ROLE_LABELS: Record<EffectiveRole, string> = {
+  admin: 'ผู้ดูแลระบบ (Admin)',
+  agent: 'นายหน้า (Agent)',
+  customer: 'ลูกค้า (Customer)',
+};
+
+export function normalizeUserRole(
+  role?: string | null,
+  isAdminUser?: boolean
+): EffectiveRole {
+  if (isAdminUser) return 'admin';
+  if (role === 'agent') return 'agent';
+  return 'customer';
+}
+
 export interface UserPublic {
   uid: string;
   displayName: string;
   photoURL: string;
-  role: 'member' | 'admin';
+  role: UserRole;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export interface ManagedUserRecord extends UserPublic {
+  email?: string;
 }
 
 export interface UserPrivate {
@@ -46,9 +69,17 @@ export interface PropertyListing {
   longitude?: number;
   imageUrl: string;
   imageUrls?: string[];
+  deedImageUrls?: string[];
+  deedPublic?: boolean;
   highlights: string[];
   featured: boolean;
   createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface PropertyAdminSecret {
+  adminNotes: string;
+  adminImageUrls: string[];
   updatedAt?: Timestamp;
 }
 
@@ -94,7 +125,10 @@ export const PROPERTY_LIMITS = {
   addressSummaryMax: 200,
   imageUrlMin: 1,
   imageUrlMax: 200000,
-  imageUrlsMaxCount: 6,
+  imageUrlsMaxCount: 15,
+  deedImageUrlsMaxCount: 6,
+  adminNotesMax: 4000,
+  adminImageUrlsMaxCount: 6,
   highlightsMaxCount: 8,
   highlightItemMax: 100,
   priceMax: 10000000000,
@@ -175,3 +209,42 @@ export function getPropertyGallery(
   if (list.length > 0) return list;
   return property.imageUrl ? [property.imageUrl] : [];
 }
+
+export function getPropertyDeedGallery(
+  property: Pick<PropertyListing, 'deedImageUrls'>
+): string[] {
+  const list = Array.isArray(property.deedImageUrls)
+    ? property.deedImageUrls.filter((u) => typeof u === 'string' && u.trim().length > 0)
+    : [];
+  return list.slice(0, PROPERTY_LIMITS.deedImageUrlsMaxCount);
+}
+
+export function splitLandSqw(totalSqw: number): { rai: number; ngan: number; wah: number } {
+  if (!Number.isFinite(totalSqw) || totalSqw <= 0) {
+    return { rai: 0, ngan: 0, wah: 0 };
+  }
+  const safeTotal = Math.round(totalSqw * 100) / 100;
+  const rai = Math.floor(safeTotal / 400);
+  const remAfterRai = safeTotal - rai * 400;
+  const ngan = Math.floor(remAfterRai / 100);
+  const wah = Math.round((remAfterRai - ngan * 100) * 100) / 100;
+  return { rai, ngan, wah };
+}
+
+export function combineLandSqw(rai: number, ngan: number, wah: number): number {
+  const safeRai = Number.isFinite(rai) && rai > 0 ? rai : 0;
+  const safeNgan = Number.isFinite(ngan) && ngan > 0 ? ngan : 0;
+  const safeWah = Number.isFinite(wah) && wah > 0 ? wah : 0;
+  return Math.round((safeRai * 400 + safeNgan * 100 + safeWah) * 100) / 100;
+}
+
+export function formatThaiLandArea(totalSqw: number): string {
+  if (!Number.isFinite(totalSqw) || totalSqw <= 0) return '—';
+  const { rai, ngan, wah } = splitLandSqw(totalSqw);
+  const parts: string[] = [];
+  if (rai > 0) parts.push(`${rai.toLocaleString('th-TH')} ไร่`);
+  if (ngan > 0) parts.push(`${ngan.toLocaleString('th-TH')} งาน`);
+  if (wah > 0) parts.push(`${wah.toLocaleString('th-TH')} ตร.ว.`);
+  return parts.length > 0 ? parts.join(' ') : '—';
+}
+

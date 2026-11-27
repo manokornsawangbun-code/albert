@@ -1,5 +1,11 @@
 import { ArrowRight, Search } from 'lucide-react';
-import { formatTHB, PROPERTY_TYPE_LABELS, type PropertyListing, type PropertyType } from '../types/property';
+import {
+  formatTHB,
+  PROPERTY_TYPE_LABELS,
+  type EffectiveRole,
+  type PropertyListing,
+  type PropertyType,
+} from '../types/property';
 
 interface HeroSectionProps {
   featuredProperty?: PropertyListing;
@@ -7,6 +13,9 @@ interface HeroSectionProps {
   totalPortfolioValue: number;
   provinceCount: number;
   userListingCount: number;
+  buyerInquiryCount: number;
+  userRole: EffectiveRole;
+  canManageListings: boolean;
   searchQuery: string;
   onSearchQueryChange: (val: string) => void;
   selectedType: PropertyType | 'all';
@@ -24,6 +33,9 @@ export function HeroSection({
   totalPortfolioValue,
   provinceCount,
   userListingCount,
+  buyerInquiryCount,
+  userRole,
+  canManageListings,
   searchQuery,
   onSearchQueryChange,
   selectedType,
@@ -95,13 +107,15 @@ export function HeroSection({
                   <span>สำรวจโครงการทั้งหมด</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={onOpenCreateProperty}
-                  className="px-4 py-2.5 text-sm font-medium text-zinc-700 hover:text-zinc-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  ลงประกาศขายอสังหาฯ
-                </button>
+                {canManageListings && (
+                  <button
+                    type="button"
+                    onClick={onOpenCreateProperty}
+                    className="px-4 py-2.5 text-sm font-medium text-zinc-700 hover:text-zinc-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    ลงประกาศขายอสังหาฯ
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -166,9 +180,15 @@ export function HeroSection({
             </p>
           </div>
           <div>
-            <p className="text-xs text-zinc-500">ประกาศของคุณ</p>
+            <p className="text-xs text-zinc-500">
+              {userRole === 'admin'
+                ? 'ประกาศที่ดูแล'
+                : userRole === 'agent'
+                ? 'ประกาศของคุณ'
+                : 'คำถามและนัดชมของคุณ'}
+            </p>
             <p className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
-              {userListingCount} รายการ
+              {canManageListings ? userListingCount : buyerInquiryCount} รายการ
             </p>
           </div>
         </div>

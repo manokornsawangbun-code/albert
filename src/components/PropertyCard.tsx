@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Building2, Heart } from 'lucide-react';
+import { Building2, EyeOff, Heart } from 'lucide-react';
 import {
   formatTHB,
   getPropertyGallery,
@@ -45,6 +45,13 @@ export function PropertyCard({
             <Building2 className="w-8 h-8 mb-2 stroke-[1.5]" />
             <span className="text-xs font-medium line-clamp-1">{property.title}</span>
           </div>
+        )}
+
+        {property.visibility === 'hidden' && (
+          <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900/85 text-white text-[11px] font-medium">
+            <EyeOff className="w-3 h-3" />
+            <span>ซ่อนจากคนทั่วไป</span>
+          </span>
         )}
 
         <button

@@ -27,10 +27,13 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerifiedUser() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isBootstrappedAdmin();
+    }
+
+    function isAgent() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'agent';
     }
 
     function isValidId(id) {
@@ -54,7 +57,7 @@ service cloud.firestore {
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.photoURL is string && data.photoURL.size() >= 0 && data.photoURL.size() <= 500
-        && data.role is string && data.role in ['member', 'admin']
+        && data.role is string && data.role in ['customer', 'member', 'agent', 'admin']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -82,7 +85,7 @@ service cloud.firestore {
           'propertyType', 'listingType', 'status', 'visibility',
           'price', 'areaSqm', 'landSqw', 'bedrooms', 'bathrooms', 'parkingSpaces',
           'province', 'district', 'addressSummary', 'latitude', 'longitude',
-          'imageUrl', 'imageUrls', 'highlights',
+          'imageUrl', 'imageUrls', 'deedImageUrls', 'deedPublic', 'highlights',
           'featured', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == propertyId && isValidId(data.id)
@@ -109,15 +112,54 @@ service cloud.firestore {
         && (!('imageUrls' in data) || (
           data.imageUrls is list
           && data.imageUrls.size() >= 1
-          && data.imageUrls.size() <= 6
+          && data.imageUrls.size() <= 15
           && data.imageUrls[0] is string
           && data.imageUrls[0].size() >= 1
           && data.imageUrls[0].size() <= 200000
         ))
+        && (!('deedImageUrls' in data) || (
+          data.deedImageUrls is list
+          && data.deedImageUrls.size() <= 6
+          && (data.deedImageUrls.size() == 0 || (
+            data.deedImageUrls[0] is string
+            && data.deedImageUrls[0].size() >= 1
+            && data.deedImageUrls[0].size() <= 200000
+          ))
+        ))
+        && (!('deedPublic' in data) || data.deedPublic is bool)
         && data.highlights is list && data.highlights.size() <= 8
         && (data.highlights.size() == 0 || (data.highlights[0] is string && data.highlights[0].size() <= 100))
         && data.featured is bool
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPropertyPrivateDeed(data) {
+      return data.keys().hasAll(['deedImageUrls', 'updatedAt'])
+        && data.keys().hasOnly(['deedImageUrls', 'updatedAt'])
+        && data.deedImageUrls is list
+        && data.deedImageUrls.size() <= 6
+        && (data.deedImageUrls.size() == 0 || (
+          data.deedImageUrls[0] is string
+          && data.deedImageUrls[0].size() >= 1
+          && data.deedImageUrls[0].size() <= 200000
+        ))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPropertyPrivateAdmin(data) {
+      return data.keys().hasAll(['adminNotes', 'adminImageUrls', 'updatedAt'])
+        && data.keys().hasOnly(['adminNotes', 'adminImageUrls', 'updatedAt'])
+        && data.adminNotes is string
+        && data.adminNotes.size() >= 0
+        && data.adminNotes.size() <= 4000
+        && data.adminImageUrls is list
+        && data.adminImageUrls.size() <= 6
+        && (data.adminImageUrls.size() == 0 || (
+          data.adminImageUrls[0] is string
+          && data.adminImageUrls[0].size() >= 1
+          && data.adminImageUrls[0].size() <= 200000
+        ))
         && data.updatedAt is timestamp;
     }
 
@@ -175,13 +217,13 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && (isOwner(userId) || isBootstrappedAdmin());
       allow list: if isBootstrappedAdmin();
       allow create: if isVerifiedUser()
         && isValidId(userId)
         && isOwner(userId)
         && isValidUserPublic(incoming(), userId)
-        && incoming().role == 'member'
+        && incoming().role == 'customer'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -191,14 +233,18 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
+          (
+            isBootstrappedAdmin()
+            && incoming().role in ['customer', 'agent']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+          ) ||
           (
             isOwner(userId)
             && incoming().role == existing().role
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
           )
         );
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if isBootstrappedAdmin() && isValidId(userId);
 
       match /private/{docId} {
         allow get: if isValidId(userId) && isValidId(docId) && docId == 'info' && (isOwner(userId) || isAdmin());
@@ -240,20 +286,20 @@ service cloud.firestore {
     match /properties/{propertyId} {
       allow get: if isValidId(propertyId) && (
         existing().visibility == 'public' ||
-        (isSignedIn() && existing().ownerId == request.auth.uid) ||
-        isAdmin()
+        isBootstrappedAdmin() ||
+        (isAgent() && existing().ownerId == request.auth.uid)
       );
       allow list: if existing().visibility == 'public' ||
-        (isSignedIn() && existing().ownerId == request.auth.uid) ||
-        isBootstrappedAdmin();
-      allow create: if isVerifiedUser()
+        isBootstrappedAdmin() ||
+        (isVerifiedUser() && existing().ownerId == request.auth.uid);
+      allow create: if (isBootstrappedAdmin() || isAgent())
         && isValidId(propertyId)
         && isValidProperty(incoming(), propertyId)
         && ('imageUrls' in incoming())
         && incoming().ownerId == request.auth.uid
+        && (isBootstrappedAdmin() || incoming().featured == false)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (isAdmin() || incoming().featured == false);
+        && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(propertyId)
         && isValidProperty(incoming(), propertyId)
@@ -262,26 +308,106 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
+          isBootstrappedAdmin() ||
           (
-            existing().ownerId == request.auth.uid
+            isAgent()
+            && existing().ownerId == request.auth.uid
             && existing().status != 'sold'
-            && (
-              (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-              (incoming().diff(existing()).affectedKeys().hasOnly(['latitude', 'longitude', 'updatedAt'])) ||
-              (incoming().diff(existing()).affectedKeys().hasOnly([
-                'title', 'description', 'propertyType', 'listingType', 'status',
-                'visibility', 'price', 'areaSqm', 'landSqw', 'bedrooms', 'bathrooms',
-                'parkingSpaces', 'province', 'district', 'addressSummary',
-                'latitude', 'longitude', 'imageUrl',
-                'imageUrls', 'highlights', 'sellerName', 'updatedAt'
-              ]))
-            )
+            && incoming().featured == existing().featured
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'sellerName', 'title', 'description', 'propertyType', 'listingType',
+              'status', 'visibility', 'price', 'areaSqm', 'landSqw',
+              'bedrooms', 'bathrooms', 'parkingSpaces', 'province', 'district',
+              'addressSummary', 'latitude', 'longitude', 'imageUrl', 'imageUrls',
+              'deedImageUrls', 'deedPublic', 'highlights', 'updatedAt'
+            ])
           )
         );
-      allow delete: if isVerifiedUser()
-        && isValidId(propertyId)
-        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(propertyId) && (
+        isBootstrappedAdmin() ||
+        (isAgent() && existing().ownerId == request.auth.uid)
+      );
+
+      match /private/{docId} {
+        allow get: if isValidId(propertyId) && isValidId(docId) && docId == 'deed' && (
+          isBootstrappedAdmin() ||
+          (
+            isAgent()
+            && exists(/databases/$(database)/documents/properties/$(propertyId))
+            && get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
+          )
+        );
+        allow list: if isBootstrappedAdmin();
+        allow create: if isVerifiedUser()
+          && isValidId(propertyId)
+          && isValidId(docId)
+          && docId == 'deed'
+          && isValidPropertyPrivateDeed(incoming())
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/properties/$(propertyId))
+          && (
+            isBootstrappedAdmin() ||
+            (
+              isAgent()
+              && getAfter(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
+            )
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(propertyId)
+          && isValidId(docId)
+          && docId == 'deed'
+          && isValidPropertyPrivateDeed(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['deedImageUrls', 'updatedAt'])
+          && exists(/databases/$(database)/documents/properties/$(propertyId))
+          && (
+            isBootstrappedAdmin() ||
+            (
+              isAgent()
+              && get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
+              && get(/databases/$(database)/documents/properties/$(propertyId)).data.status != 'sold'
+            )
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(propertyId)
+          && isValidId(docId)
+          && docId == 'deed'
+          && (
+            isBootstrappedAdmin() ||
+            (
+              isAgent()
+              && exists(/databases/$(database)/documents/properties/$(propertyId))
+              && get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
+            )
+          );
+      }
+
+      match /admin/{docId} {
+        allow get: if isBootstrappedAdmin()
+          && isValidId(propertyId)
+          && isValidId(docId)
+          && docId == 'secret';
+        allow list: if isBootstrappedAdmin();
+        allow create: if isBootstrappedAdmin()
+          && isValidId(propertyId)
+          && isValidId(docId)
+          && docId == 'secret'
+          && isValidPropertyPrivateAdmin(incoming())
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/properties/$(propertyId));
+        allow update: if isBootstrappedAdmin()
+          && isValidId(propertyId)
+          && isValidId(docId)
+          && docId == 'secret'
+          && isValidPropertyPrivateAdmin(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['adminNotes', 'adminImageUrls', 'updatedAt'])
+          && exists(/databases/$(database)/documents/properties/$(propertyId));
+        allow delete: if isBootstrappedAdmin()
+          && isValidId(propertyId)
+          && isValidId(docId)
+          && docId == 'secret';
+      }
     }
 
     match /inquiries/{inquiryId} {
@@ -324,14 +450,15 @@ service cloud.firestore {
                 && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
               ) ||
               (
-                existing().propertyOwnerId == request.auth.uid
+                isAgent()
+                && existing().propertyOwnerId == request.auth.uid
                 && incoming().status in ['confirmed', 'completed', 'cancelled']
                 && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
               )
             )
           )
         );
-      allow delete: if isAdmin() && isValidId(inquiryId);
+      allow delete: if isBootstrappedAdmin() && isValidId(inquiryId);
     }
   }
 }

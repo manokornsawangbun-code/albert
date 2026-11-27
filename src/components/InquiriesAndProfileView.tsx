@@ -4,6 +4,7 @@ import { useFirebase } from '../contexts/FirebaseContext';
 import {
   INQUIRY_STATUS_LABELS,
   USER_LIMITS,
+  USER_ROLE_LABELS,
   type InquiryStatus,
   type ViewingInquiry,
 } from '../types/property';
@@ -21,12 +22,26 @@ export function InquiriesAndProfileView({
   onUpdateInquiryStatus,
   onOpenPropertyById,
 }: InquiriesAndProfileViewProps) {
-  const { user, userPrivate, signInWithGoogle, updatePrivateContact } = useFirebase();
+  const {
+    user,
+    userPrivate,
+    userRole,
+    isAdmin,
+    canManageListings,
+    signInWithGoogle,
+    updatePrivateContact,
+  } = useFirebase();
   const [tab, setTab] = useState<'buyer' | 'seller'>('buyer');
   const [phone, setPhone] = useState('');
   const [preferredProvince, setPreferredProvince] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
+
+  useEffect(() => {
+    if (!canManageListings && tab === 'seller') {
+      setTab('buyer');
+    }
+  }, [canManageListings, tab]);
 
   useEffect(() => {
     if (userPrivate) {
@@ -40,11 +55,11 @@ export function InquiriesAndProfileView({
       <section className="max-w-[1200px] mx-auto px-6 py-16">
         <div className="bg-white border border-stone-200 rounded-xl p-10 text-center max-w-xl mx-auto space-y-4">
           <h2 className="text-2xl font-semibold text-zinc-900">
-            จัดการนัดชมโครงการและข้อมูลติดต่อ
+            คำถาม นัดชมโครงการ และข้อมูลติดต่อ
           </h2>
           <p className="text-sm text-zinc-600 leading-relaxed">
-            เข้าสู่ระบบด้วยบัญชี Google (Gmail) เพื่อตรวจสอบสถานะการนัดชมโครงการของคุณ
-            จัดการคำขอจากผู้สนใจซื้อ และบันทึกข้อมูลติดต่อส่วนตัว
+            เข้าสู่ระบบด้วยบัญชี Google (Gmail) เพื่อตรวจสอบสถานะคำถามและการนัดชมโครงการที่คุณส่งไว้
+            และบันทึกข้อมูลติดต่อส่วนตัว
           </p>
           <button
             type="button"
@@ -79,49 +94,59 @@ export function InquiriesAndProfileView({
         <div className="lg:col-span-8 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-stone-200 pb-4">
             <div>
-              <h2 className="text-2xl font-semibold text-zinc-900">รายการนัดชมโครงการ</h2>
+              <h2 className="text-2xl font-semibold text-zinc-900">
+                {canManageListings ? 'จัดการคำถามและนัดชมโครงการ' : 'คำถามและนัดชมโครงการของคุณ'}
+              </h2>
               <p className="text-sm text-zinc-500 mt-0.5">
-                ติดตามนัดหมายเข้าชมและตอบรับคำขอจากผู้สนใจแบบเรียลไทม์
+                {isAdmin
+                  ? 'ติดตามคำขอชมโครงการและตอบรับคำถามจากผู้สนใจทั้งหมดแบบเรียลไทม์'
+                  : canManageListings
+                  ? 'ติดตามคำถามและตอบรับนัดหมายเข้าชมโครงการที่คุณดูแลแบบเรียลไทม์'
+                  : 'ติดตามสถานะคำถามและวันนัดหมายเข้าชมโครงการที่คุณส่งถึงผู้ดูแล'}
               </p>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-lg self-start">
-              <button
-                type="button"
-                onClick={() => setTab('buyer')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors cursor-pointer ${
-                  tab === 'buyer'
-                    ? 'bg-white text-zinc-900 shadow-sm'
-                    : 'text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                นัดชมของฉัน ({buyerInquiries.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('seller')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors cursor-pointer ${
-                  tab === 'seller'
-                    ? 'bg-white text-zinc-900 shadow-sm'
-                    : 'text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                ผู้สนใจประกาศของฉัน ({sellerInquiries.length})
-              </button>
-            </div>
+            {canManageListings && (
+              <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-lg self-start">
+                <button
+                  type="button"
+                  onClick={() => setTab('buyer')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                    tab === 'buyer'
+                      ? 'bg-white text-zinc-900 shadow-sm'
+                      : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  นัดชมของฉัน ({buyerInquiries.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('seller')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                    tab === 'seller'
+                      ? 'bg-white text-zinc-900 shadow-sm'
+                      : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  {isAdmin
+                    ? `คำขอชมโครงการทั้งหมด (${sellerInquiries.length})`
+                    : `ผู้สนใจประกาศของคุณ (${sellerInquiries.length})`}
+                </button>
+              </div>
+            )}
           </div>
 
           {activeList.length === 0 ? (
             <div className="bg-white border border-stone-200 rounded-xl p-10 text-center space-y-2">
               <p className="text-sm font-medium text-zinc-900">
                 {tab === 'buyer'
-                  ? 'ยังไม่มีรายการนัดชมที่คุณส่งคำขอ'
-                  : 'ยังไม่มีผู้ติดต่อขอนัดชมประกาศของคุณ'}
+                  ? 'ยังไม่มีคำถามหรือรายการนัดชมที่คุณส่งไว้'
+                  : 'ยังไม่มีผู้ติดต่อส่งคำถามหรือขอนัดชมโครงการ'}
               </p>
               <p className="text-xs text-zinc-500">
                 {tab === 'buyer'
-                  ? 'เลือกดูโครงการที่สนใจแล้วส่งคำขอนัดชมได้ทันที'
-                  : 'เมื่อมีผู้สนใจส่งคำขอนัดชมในประกาศของคุณ รายการจะปรากฏที่นี่'}
+                  ? 'เลือกดูโครงการที่สนใจแล้วส่งคำถามหรือนัดชมได้ทันที'
+                  : 'เมื่อมีผู้สนใจส่งคำถามหรือนัดชมในโครงการ รายการจะปรากฏที่นี่'}
               </p>
             </div>
           ) : (
@@ -230,9 +255,14 @@ export function InquiriesAndProfileView({
 
         {/* Right: Isolated Private User Info Card */}
         <aside className="lg:col-span-4 bg-white border border-stone-200 rounded-xl p-6 space-y-4">
-          <div>
-            <h3 className="text-base font-semibold text-zinc-900">ข้อมูลติดต่อส่วนตัว</h3>
-            <p className="text-xs text-zinc-500 mt-0.5">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-zinc-900">ข้อมูลติดต่อส่วนตัว</h3>
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-stone-100 text-zinc-700">
+                {USER_ROLE_LABELS[userRole]}
+              </span>
+            </div>
+            <p className="text-xs text-zinc-500">
               เก็บแยกอย่างปลอดภัยเฉพาะบัญชีของคุณบน Firebase
             </p>
           </div>

@@ -4,6 +4,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
@@ -11,6 +12,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { useFirebase } from '../contexts/FirebaseContext';
 import { STARTER_PROPERTIES } from '../data/starterProperties';
@@ -23,12 +25,17 @@ import {
   sanitizeText,
   USER_LIMITS,
   VALID_ID_REGEX,
+  type AssignableRole,
   type FavoriteItem,
   type InquiryStatus,
   type ListingType,
+  type ManagedUserRecord,
+  type PropertyAdminSecret,
   type PropertyListing,
   type PropertyStatus,
   type PropertyType,
+  type UserPrivate,
+  type UserPublic,
   type ViewingInquiry,
   type VisibilityType,
 } from '../types/property';
@@ -52,6 +59,10 @@ export interface PropertyFormInput {
   latitude?: number | null;
   longitude?: number | null;
   imageUrls: string[];
+  deedImageUrls?: string[];
+  deedPublic?: boolean;
+  adminNotes?: string;
+  adminImageUrls?: string[];
   highlights: string[];
   sellerName: string;
   featured?: boolean;
@@ -65,12 +76,14 @@ export interface InquiryFormInput {
 }
 
 export function useModPropertyData() {
-  const { user, userPublic, authReady, isAdmin } = useFirebase();
+  const { user, userPublic, authReady, isAdmin, isAgent, canManageListings } = useFirebase();
   const [publicProperties, setPublicProperties] = useState<PropertyListing[]>([]);
   const [ownedProperties, setOwnedProperties] = useState<PropertyListing[]>([]);
   const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
   const [buyerInquiries, setBuyerInquiries] = useState<ViewingInquiry[]>([]);
   const [sellerInquiries, setSellerInquiries] = useState<ViewingInquiry[]>([]);
+  const [managedUsers, setManagedUsers] = useState<ManagedUserRecord[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
   const [loadingProperties, setLoadingProperties] = useState(true);
   const [isSeeding, setIsSeeding] = useState(false);
   const autoSeededRef = useRef(false);
@@ -110,7 +123,7 @@ export function useModPropertyData() {
   }, [refreshPublicProperties]);
 
   const seedStarterCatalog = useCallback(async () => {
-    if (!user) return;
+    if (!user || !isAdmin) return;
     setIsSeeding(true);
     try {
       const sellerName = sanitizeText(
@@ -165,6 +178,8 @@ export function useModPropertyData() {
       setFavorites([]);
       setBuyerInquiries([]);
       setSellerInquiries([]);
+      setManagedUsers([]);
+      setLoadingUsers(false);
       return;
     }
 
@@ -179,7 +194,7 @@ export function useModPropertyData() {
         setPublicProperties(list);
         setLoadingProperties(false);
 
-        if (list.length === 0 && !autoSeededRef.current && user.emailVerified) {
+        if (list.length === 0 && !autoSeededRef.current && user.emailVerified && isAdmin) {
           autoSeededRef.current = true;
           void seedStarterCatalog();
         }
@@ -187,17 +202,30 @@ export function useModPropertyData() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'properties')
     );
 
-    const ownedQuery = query(
-      collection(db, 'properties'),
-      where('ownerId', '==', user.uid)
-    );
-    const unsubOwned = onSnapshot(
-      ownedQuery,
-      (snap) => {
-        setOwnedProperties(snap.docs.map((d) => d.data() as PropertyListing));
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'properties')
-    );
+    let unsubOwned: () => void = () => {};
+    if (isAdmin) {
+      unsubOwned = onSnapshot(
+        collection(db, 'properties'),
+        (snap) => {
+          setOwnedProperties(snap.docs.map((d) => d.data() as PropertyListing));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'properties')
+      );
+    } else if (isAgent) {
+      const ownedQuery = query(
+        collection(db, 'properties'),
+        where('ownerId', '==', user.uid)
+      );
+      unsubOwned = onSnapshot(
+        ownedQuery,
+        (snap) => {
+          setOwnedProperties(snap.docs.map((d) => d.data() as PropertyListing));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'properties')
+      );
+    } else {
+      setOwnedProperties([]);
+    }
 
     const favRef = collection(db, 'users', user.uid, 'favorites');
     const unsubFav = onSnapshot(
@@ -220,17 +248,63 @@ export function useModPropertyData() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'inquiries')
     );
 
-    const sellerInqQuery = query(
-      collection(db, 'inquiries'),
-      where('propertyOwnerId', '==', user.uid)
-    );
-    const unsubSellerInq = onSnapshot(
-      sellerInqQuery,
-      (snap) => {
-        setSellerInquiries(snap.docs.map((d) => d.data() as ViewingInquiry));
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'inquiries')
-    );
+    let unsubSellerInq: () => void = () => {};
+    if (isAdmin) {
+      unsubSellerInq = onSnapshot(
+        collection(db, 'inquiries'),
+        (snap) => {
+          setSellerInquiries(snap.docs.map((d) => d.data() as ViewingInquiry));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'inquiries')
+      );
+    } else if (isAgent) {
+      const sellerInqQuery = query(
+        collection(db, 'inquiries'),
+        where('propertyOwnerId', '==', user.uid)
+      );
+      unsubSellerInq = onSnapshot(
+        sellerInqQuery,
+        (snap) => {
+          setSellerInquiries(snap.docs.map((d) => d.data() as ViewingInquiry));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'inquiries')
+      );
+    } else {
+      setSellerInquiries([]);
+    }
+
+    let unsubUsers: () => void = () => {};
+    if (isAdmin) {
+      setLoadingUsers(true);
+      unsubUsers = onSnapshot(
+        collection(db, 'users'),
+        async (snap) => {
+          const publicUsers = snap.docs.map((d) => d.data() as UserPublic);
+          const enriched = await Promise.all(
+            publicUsers.map(async (u) => {
+              try {
+                const privSnap = await getDoc(doc(db, 'users', u.uid, 'private', 'info'));
+                const email = privSnap.exists()
+                  ? (privSnap.data() as UserPrivate).email
+                  : '';
+                return { ...u, email } as ManagedUserRecord;
+              } catch {
+                return { ...u, email: '' } as ManagedUserRecord;
+              }
+            })
+          );
+          setManagedUsers(enriched);
+          setLoadingUsers(false);
+        },
+        (err) => {
+          setLoadingUsers(false);
+          handleFirestoreError(err, OperationType.LIST, 'users');
+        }
+      );
+    } else {
+      setManagedUsers([]);
+      setLoadingUsers(false);
+    }
 
     return () => {
       unsubPublic();
@@ -238,12 +312,16 @@ export function useModPropertyData() {
       unsubFav();
       unsubBuyerInq();
       unsubSellerInq();
+      unsubUsers();
     };
-  }, [authReady, user, seedStarterCatalog]);
+  }, [authReady, user, isAdmin, isAgent, seedStarterCatalog]);
 
   const createProperty = useCallback(
     async (input: PropertyFormInput): Promise<string> => {
       if (!user) throw new Error('กรุณาเข้าสู่ระบบด้วย Gmail ก่อนลงประกาศ');
+      if (!canManageListings) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) หรือนายหน้า (Agent) เท่านั้นที่สามารถเพิ่มประกาศได้');
+      }
       const id = generateSafeId('prop');
       if (!VALID_ID_REGEX.test(id)) {
         throw new Error('รหัสประกาศไม่ถูกต้อง');
@@ -262,6 +340,21 @@ export function useModPropertyData() {
       if (cleanImageUrls.length === 0) {
         throw new Error('กรุณาเพิ่มรูปภาพโครงการอย่างน้อย 1 รูป');
       }
+
+      const cleanDeedImageUrls = (input.deedImageUrls ?? [])
+        .map((u) => sanitizeText(u, PROPERTY_LIMITS.imageUrlMax))
+        .filter((u) => u.length > 0)
+        .slice(0, PROPERTY_LIMITS.deedImageUrlsMaxCount);
+      const deedPublic = Boolean(input.deedPublic);
+      const cleanAdminNotes = isAdmin
+        ? sanitizeText(input.adminNotes ?? '', PROPERTY_LIMITS.adminNotesMax)
+        : '';
+      const cleanAdminImageUrls = isAdmin
+        ? (input.adminImageUrls ?? [])
+            .map((u) => sanitizeText(u, PROPERTY_LIMITS.imageUrlMax))
+            .filter((u) => u.length > 0)
+            .slice(0, PROPERTY_LIMITS.adminImageUrlsMaxCount)
+        : [];
 
       const hasValidCoords =
         typeof input.latitude === 'number' &&
@@ -303,6 +396,8 @@ export function useModPropertyData() {
           : {}),
         imageUrl: cleanImageUrls[0],
         imageUrls: cleanImageUrls,
+        deedImageUrls: deedPublic ? cleanDeedImageUrls : [],
+        deedPublic,
         highlights: cleanHighlights,
         featured: isAdmin ? Boolean(input.featured) : false,
         createdAt: serverTimestamp(),
@@ -310,18 +405,36 @@ export function useModPropertyData() {
       };
 
       try {
-        await setDoc(doc(db, 'properties', id), payload);
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'properties', id), payload);
+        if (cleanDeedImageUrls.length > 0) {
+          batch.set(doc(db, 'properties', id, 'private', 'deed'), {
+            deedImageUrls: cleanDeedImageUrls,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        if (isAdmin && (cleanAdminNotes.length > 0 || cleanAdminImageUrls.length > 0)) {
+          batch.set(doc(db, 'properties', id, 'admin', 'secret'), {
+            adminNotes: cleanAdminNotes,
+            adminImageUrls: cleanAdminImageUrls,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
         return id;
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `properties/${id}`);
       }
     },
-    [user, userPublic, isAdmin]
+    [user, userPublic, isAdmin, canManageListings]
   );
 
   const updateProperty = useCallback(
     async (propertyId: string, input: PropertyFormInput): Promise<void> => {
       if (!user) throw new Error('กรุณาเข้าสู่ระบบด้วย Gmail ก่อนแก้ไขประกาศ');
+      if (!canManageListings) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) หรือนายหน้า (Agent) เท่านั้นที่สามารถแก้ไขประกาศได้');
+      }
       const cleanHighlights = input.highlights
         .map((h) => sanitizeText(h, PROPERTY_LIMITS.highlightItemMax))
         .filter((h) => h.length > 0)
@@ -336,6 +449,12 @@ export function useModPropertyData() {
         throw new Error('กรุณาเพิ่มรูปภาพโครงการอย่างน้อย 1 รูป');
       }
 
+      const cleanDeedImageUrls = (input.deedImageUrls ?? [])
+        .map((u) => sanitizeText(u, PROPERTY_LIMITS.imageUrlMax))
+        .filter((u) => u.length > 0)
+        .slice(0, PROPERTY_LIMITS.deedImageUrlsMaxCount);
+      const deedPublic = Boolean(input.deedPublic);
+
       const hasValidCoords =
         typeof input.latitude === 'number' &&
         Number.isFinite(input.latitude) &&
@@ -347,7 +466,8 @@ export function useModPropertyData() {
         input.longitude <= 180;
 
       try {
-        await updateDoc(doc(db, 'properties', propertyId), {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'properties', propertyId), {
           sellerName: sanitizeText(input.sellerName, PROPERTY_LIMITS.sellerNameMax),
           title: sanitizeText(input.title, PROPERTY_LIMITS.titleMax),
           description: sanitizeText(input.description, PROPERTY_LIMITS.descriptionMax),
@@ -377,19 +497,40 @@ export function useModPropertyData() {
             : {}),
           imageUrl: cleanImageUrls[0],
           imageUrls: cleanImageUrls,
+          deedImageUrls: deedPublic ? cleanDeedImageUrls : [],
+          deedPublic,
           highlights: cleanHighlights,
           updatedAt: serverTimestamp(),
         });
+        batch.set(doc(db, 'properties', propertyId, 'private', 'deed'), {
+          deedImageUrls: cleanDeedImageUrls,
+          updatedAt: serverTimestamp(),
+        });
+        if (isAdmin && (input.adminNotes !== undefined || input.adminImageUrls !== undefined)) {
+          const cleanAdminNotes = sanitizeText(input.adminNotes ?? '', PROPERTY_LIMITS.adminNotesMax);
+          const cleanAdminImageUrls = (input.adminImageUrls ?? [])
+            .map((u) => sanitizeText(u, PROPERTY_LIMITS.imageUrlMax))
+            .filter((u) => u.length > 0)
+            .slice(0, PROPERTY_LIMITS.adminImageUrlsMaxCount);
+          batch.set(doc(db, 'properties', propertyId, 'admin', 'secret'), {
+            adminNotes: cleanAdminNotes,
+            adminImageUrls: cleanAdminImageUrls,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `properties/${propertyId}`);
       }
     },
-    [user]
+    [user, isAdmin, canManageListings]
   );
 
   const updatePropertyLocation = useCallback(
     async (propertyId: string, latitude: number, longitude: number): Promise<void> => {
-      if (!user) return;
+      if (!user || !canManageListings) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) หรือนายหน้า (Agent) เท่านั้นที่สามารถบันทึกพิกัดแผนที่ได้');
+      }
       if (
         !Number.isFinite(latitude) ||
         latitude < -90 ||
@@ -410,12 +551,14 @@ export function useModPropertyData() {
         handleFirestoreError(error, OperationType.UPDATE, `properties/${propertyId}`);
       }
     },
-    [user]
+    [user, canManageListings]
   );
 
   const updatePropertyStatus = useCallback(
     async (propertyId: string, status: PropertyStatus): Promise<void> => {
-      if (!user) return;
+      if (!user || !canManageListings) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) หรือนายหน้า (Agent) เท่านั้นที่สามารถเปลี่ยนสถานะประกาศได้');
+      }
       try {
         await updateDoc(doc(db, 'properties', propertyId), {
           status,
@@ -425,19 +568,163 @@ export function useModPropertyData() {
         handleFirestoreError(error, OperationType.UPDATE, `properties/${propertyId}`);
       }
     },
-    [user]
+    [user, canManageListings]
+  );
+
+  const getPrivateDeedImages = useCallback(
+    async (propertyId: string): Promise<string[]> => {
+      if (!user || !canManageListings || !VALID_ID_REGEX.test(propertyId)) return [];
+      try {
+        const snap = await getDoc(doc(db, 'properties', propertyId, 'private', 'deed'));
+        if (!snap.exists()) return [];
+        const data = snap.data() as { deedImageUrls?: unknown };
+        if (!Array.isArray(data.deedImageUrls)) return [];
+        return data.deedImageUrls
+          .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+          .slice(0, PROPERTY_LIMITS.deedImageUrlsMaxCount);
+      } catch {
+        return [];
+      }
+    },
+    [user, canManageListings]
+  );
+
+  const updatePropertyVisibility = useCallback(
+    async (propertyId: string, visibility: VisibilityType): Promise<void> => {
+      if (!user || !canManageListings) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) หรือนายหน้า (Agent) เท่านั้นที่สามารถเปิด/ปิดการแสดงผลประกาศได้');
+      }
+      try {
+        await updateDoc(doc(db, 'properties', propertyId), {
+          visibility,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `properties/${propertyId}`);
+      }
+    },
+    [user, canManageListings]
+  );
+
+  const updateDeedPublic = useCallback(
+    async (
+      property: PropertyListing,
+      deedPublic: boolean,
+      resolvedDeedImages?: string[]
+    ): Promise<void> => {
+      if (!user || !canManageListings) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) หรือนายหน้า (Agent) เท่านั้นที่สามารถเปิด/ปิดการแสดงรูปโฉนดได้');
+      }
+      let finalDeedImages = (resolvedDeedImages ?? [])
+        .map((u) => sanitizeText(u, PROPERTY_LIMITS.imageUrlMax))
+        .filter((u) => u.length > 0)
+        .slice(0, PROPERTY_LIMITS.deedImageUrlsMaxCount);
+
+      if (finalDeedImages.length === 0) {
+        const fromPrivate = await getPrivateDeedImages(property.id);
+        const fromPublic = Array.isArray(property.deedImageUrls)
+          ? property.deedImageUrls.filter((u) => typeof u === 'string' && u.trim().length > 0)
+          : [];
+        finalDeedImages = (fromPrivate.length > 0 ? fromPrivate : fromPublic).slice(
+          0,
+          PROPERTY_LIMITS.deedImageUrlsMaxCount
+        );
+      }
+
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'properties', property.id), {
+          deedPublic,
+          deedImageUrls: deedPublic ? finalDeedImages : [],
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'properties', property.id, 'private', 'deed'), {
+          deedImageUrls: finalDeedImages,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `properties/${property.id}`);
+      }
+    },
+    [user, canManageListings, getPrivateDeedImages]
+  );
+
+  const getAdminProjectSecret = useCallback(
+    async (propertyId: string): Promise<PropertyAdminSecret | null> => {
+      if (!user || !isAdmin || !VALID_ID_REGEX.test(propertyId)) return null;
+      try {
+        const snap = await getDoc(doc(db, 'properties', propertyId, 'admin', 'secret'));
+        if (!snap.exists()) return null;
+        const data = snap.data() as {
+          adminNotes?: unknown;
+          adminImageUrls?: unknown;
+          updatedAt?: PropertyAdminSecret['updatedAt'];
+        };
+        return {
+          adminNotes: typeof data.adminNotes === 'string' ? data.adminNotes : '',
+          adminImageUrls: Array.isArray(data.adminImageUrls)
+            ? data.adminImageUrls
+                .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+                .slice(0, PROPERTY_LIMITS.adminImageUrlsMaxCount)
+            : [],
+          updatedAt: data.updatedAt,
+        };
+      } catch {
+        return null;
+      }
+    },
+    [user, isAdmin]
+  );
+
+  const saveAdminProjectSecret = useCallback(
+    async (
+      propertyId: string,
+      adminNotes: string,
+      adminImageUrls: string[]
+    ): Promise<void> => {
+      if (!user || !isAdmin) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) คนเดียวเท่านั้นที่สามารถจัดการข้อมูลพิเศษนี้ได้');
+      }
+      if (!VALID_ID_REGEX.test(propertyId)) {
+        throw new Error('รหัสประกาศไม่ถูกต้อง');
+      }
+      const cleanNotes = sanitizeText(adminNotes, PROPERTY_LIMITS.adminNotesMax);
+      const cleanImages = adminImageUrls
+        .map((u) => sanitizeText(u, PROPERTY_LIMITS.imageUrlMax))
+        .filter((u) => u.length > 0)
+        .slice(0, PROPERTY_LIMITS.adminImageUrlsMaxCount);
+      try {
+        await setDoc(doc(db, 'properties', propertyId, 'admin', 'secret'), {
+          adminNotes: cleanNotes,
+          adminImageUrls: cleanImages,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `properties/${propertyId}/admin/secret`);
+      }
+    },
+    [user, isAdmin]
   );
 
   const deleteProperty = useCallback(
     async (propertyId: string): Promise<void> => {
-      if (!user) return;
+      if (!user || !canManageListings) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) หรือนายหน้า (Agent) เท่านั้นที่สามารถลบประกาศได้');
+      }
       try {
-        await deleteDoc(doc(db, 'properties', propertyId));
+        const batch = writeBatch(db);
+        if (isAdmin) {
+          batch.delete(doc(db, 'properties', propertyId, 'admin', 'secret'));
+        }
+        batch.delete(doc(db, 'properties', propertyId, 'private', 'deed'));
+        batch.delete(doc(db, 'properties', propertyId));
+        await batch.commit();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `properties/${propertyId}`);
       }
     },
-    [user]
+    [user, isAdmin, canManageListings]
   );
 
   const toggleFavorite = useCallback(
@@ -524,11 +811,33 @@ export function useModPropertyData() {
     [user]
   );
 
+  const updateUserRole = useCallback(
+    async (targetUid: string, nextRole: AssignableRole): Promise<void> => {
+      if (!user || !isAdmin) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) คนเดียวเท่านั้นที่สามารถกำหนดสิทธิ์ผู้ใช้ได้');
+      }
+      if (!VALID_ID_REGEX.test(targetUid)) {
+        throw new Error('รหัสผู้ใช้ไม่ถูกต้อง');
+      }
+      try {
+        await updateDoc(doc(db, 'users', targetUid), {
+          role: nextRole,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `users/${targetUid}`);
+      }
+    },
+    [user, isAdmin]
+  );
+
   return {
     properties,
     favorites,
     buyerInquiries,
     sellerInquiries,
+    managedUsers,
+    loadingUsers,
     loadingProperties,
     isSeeding,
     seedStarterCatalog,
@@ -536,10 +845,16 @@ export function useModPropertyData() {
     updateProperty,
     updatePropertyLocation,
     updatePropertyStatus,
+    updatePropertyVisibility,
+    updateDeedPublic,
+    getPrivateDeedImages,
+    getAdminProjectSecret,
+    saveAdminProjectSecret,
     deleteProperty,
     toggleFavorite,
     createInquiry,
     updateInquiryStatus,
+    updateUserRole,
     USER_LIMITS,
   };
 }

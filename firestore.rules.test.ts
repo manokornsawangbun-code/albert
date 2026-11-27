@@ -35,15 +35,15 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     targetPath: '/users/attacker_uid',
     operation: 'create',
     expectedOutcome: 'PERMISSION_DENIED',
-    enforcingGate: "incoming().role == 'member'",
+    enforcingGate: "incoming().role == 'customer' && only isBootstrappedAdmin() can update role",
   },
   {
     id: 4,
-    name: 'Owner Spoofing on Property Listing',
+    name: 'Customer Property Creation or Owner Spoofing',
     targetPath: '/properties/prop_2',
     operation: 'create',
     expectedOutcome: 'PERMISSION_DENIED',
-    enforcingGate: 'incoming().ownerId == request.auth.uid',
+    enforcingGate: '(isBootstrappedAdmin() || isAgent()) && incoming().ownerId == request.auth.uid',
   },
   {
     id: 5,

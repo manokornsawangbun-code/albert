@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { ImagePlus, Plus, Star, Upload, X } from 'lucide-react';
+import { Eye, FileText, ImagePlus, Lock, Plus, ShieldCheck, Star, Upload, X } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
 import { PRESET_ARCHITECTURAL_IMAGES } from '../data/starterProperties';
 import type { PropertyFormInput } from '../hooks/useModPropertyData';
 import {
+  combineLandSqw,
+  getPropertyDeedGallery,
   getPropertyGallery,
   PROPERTY_LIMITS,
   PROPERTY_STATUS_LABELS,
   PROPERTY_TYPE_LABELS,
+  splitLandSqw,
+  type PropertyAdminSecret,
   type PropertyListing,
   type PropertyStatus,
   type PropertyType,
@@ -18,6 +22,8 @@ import { PropertyLocationPicker } from './PropertyLocationPicker';
 interface PropertyFormModalProps {
   isOpen: boolean;
   editingProperty: PropertyListing | null;
+  loadPrivateDeedImages?: (propertyId: string) => Promise<string[]>;
+  loadAdminProjectSecret?: (propertyId: string) => Promise<PropertyAdminSecret | null>;
   onClose: () => void;
   onSave: (input: PropertyFormInput, editingId?: string) => Promise<void>;
 }
@@ -50,11 +56,14 @@ async function compressImageFile(file: File): Promise<string> {
     return canvas.toDataURL('image/jpeg', quality);
   };
 
-  let output = renderAttempt(880, 0.72);
-  if (output.length > 185000) {
-    output = renderAttempt(720, 0.58);
+  let output = renderAttempt(780, 0.66);
+  if (output.length > 52000) {
+    output = renderAttempt(660, 0.56);
   }
-  if (output.length > 195000) {
+  if (output.length > 52000) {
+    output = renderAttempt(560, 0.48);
+  }
+  if (output.length > 65000) {
     throw new Error(`ไฟล์ "${file.name}" มีขนาดใหญ่เกินไปหลังการบีบอัด`);
   }
   return output;
@@ -63,11 +72,15 @@ async function compressImageFile(file: File): Promise<string> {
 export function PropertyFormModal({
   isOpen,
   editingProperty,
+  loadPrivateDeedImages,
+  loadAdminProjectSecret,
   onClose,
   onSave,
 }: PropertyFormModalProps) {
-  const { user, userPublic, signInWithGoogle } = useFirebase();
+  const { user, userPublic, isAdmin, canManageListings, signInWithGoogle } = useFirebase();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const deedFileInputRef = useRef<HTMLInputElement>(null);
+  const adminFileInputRef = useRef<HTMLInputElement>(null);
 
   const [title, setTitle] = useState('');
   const [sellerName, setSellerName] = useState('');
@@ -76,7 +89,9 @@ export function PropertyFormModal({
   const [visibility, setVisibility] = useState<VisibilityType>('public');
   const [price, setPrice] = useState('18500000');
   const [areaSqm, setAreaSqm] = useState('320');
-  const [landSqw, setLandSqw] = useState('85');
+  const [landRai, setLandRai] = useState('0');
+  const [landNgan, setLandNgan] = useState('0');
+  const [landWah, setLandWah] = useState('85');
   const [bedrooms, setBedrooms] = useState('4');
   const [bathrooms, setBathrooms] = useState('4');
   const [parkingSpaces, setParkingSpaces] = useState('2');
@@ -89,15 +104,28 @@ export function PropertyFormModal({
   const [customUrlInput, setCustomUrlInput] = useState('');
   const [processingImages, setProcessingImages] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [deedImageUrls, setDeedImageUrls] = useState<string[]>([]);
+  const [deedPublic, setDeedPublic] = useState(false);
+  const [deedCustomUrlInput, setDeedCustomUrlInput] = useState('');
+  const [processingDeedImages, setProcessingDeedImages] = useState(false);
+  const [isDraggingDeed, setIsDraggingDeed] = useState(false);
   const [description, setDescription] = useState('');
+  const [adminNotes, setAdminNotes] = useState('');
+  const [adminImageUrls, setAdminImageUrls] = useState<string[]>([]);
+  const [adminCustomUrlInput, setAdminCustomUrlInput] = useState('');
+  const [processingAdminImages, setProcessingAdminImages] = useState(false);
+  const [isDraggingAdmin, setIsDraggingAdmin] = useState(false);
   const [highlightsText, setHighlightsText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    let cancelled = false;
     setError(null);
     setCustomUrlInput('');
+    setDeedCustomUrlInput('');
+    setAdminCustomUrlInput('');
     if (editingProperty) {
       setTitle(editingProperty.title);
       setSellerName(editingProperty.sellerName);
@@ -106,7 +134,10 @@ export function PropertyFormModal({
       setVisibility(editingProperty.visibility);
       setPrice(String(editingProperty.price));
       setAreaSqm(String(editingProperty.areaSqm));
-      setLandSqw(String(editingProperty.landSqw));
+      const landParts = splitLandSqw(editingProperty.landSqw);
+      setLandRai(String(landParts.rai));
+      setLandNgan(String(landParts.ngan));
+      setLandWah(String(landParts.wah));
       setBedrooms(String(editingProperty.bedrooms));
       setBathrooms(String(editingProperty.bathrooms));
       setParkingSpaces(String(editingProperty.parkingSpaces));
@@ -121,8 +152,34 @@ export function PropertyFormModal({
       );
       const gallery = getPropertyGallery(editingProperty);
       setImageUrls(gallery.length > 0 ? gallery : [PRESET_ARCHITECTURAL_IMAGES[2].url]);
+      const publicDeeds = getPropertyDeedGallery(editingProperty);
+      setDeedImageUrls(publicDeeds);
+      setDeedPublic(
+        typeof editingProperty.deedPublic === 'boolean'
+          ? editingProperty.deedPublic
+          : publicDeeds.length > 0
+      );
       setDescription(editingProperty.description);
+      setAdminNotes('');
+      setAdminImageUrls([]);
       setHighlightsText(editingProperty.highlights.join('\n'));
+
+      if (loadPrivateDeedImages && canManageListings) {
+        void loadPrivateDeedImages(editingProperty.id).then((privateDeeds) => {
+          if (!cancelled && privateDeeds.length > 0) {
+            setDeedImageUrls(privateDeeds);
+          }
+        });
+      }
+
+      if (isAdmin && loadAdminProjectSecret) {
+        void loadAdminProjectSecret(editingProperty.id).then((secret) => {
+          if (!cancelled && secret) {
+            setAdminNotes(secret.adminNotes || '');
+            setAdminImageUrls(secret.adminImageUrls || []);
+          }
+        });
+      }
     } else {
       setTitle('');
       setSellerName(userPublic?.displayName || user?.displayName || '');
@@ -131,7 +188,9 @@ export function PropertyFormModal({
       setVisibility('public');
       setPrice('18500000');
       setAreaSqm('320');
-      setLandSqw('85');
+      setLandRai('0');
+      setLandNgan('0');
+      setLandWah('85');
       setBedrooms('4');
       setBathrooms('4');
       setParkingSpaces('2');
@@ -141,10 +200,26 @@ export function PropertyFormModal({
       setLatitude(null);
       setLongitude(null);
       setImageUrls([PRESET_ARCHITECTURAL_IMAGES[2].url]);
+      setDeedImageUrls([]);
+      setDeedPublic(false);
       setDescription('');
+      setAdminNotes('');
+      setAdminImageUrls([]);
       setHighlightsText('');
     }
-  }, [isOpen, editingProperty, user, userPublic]);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isOpen,
+    editingProperty,
+    user,
+    userPublic,
+    isAdmin,
+    canManageListings,
+    loadPrivateDeedImages,
+    loadAdminProjectSecret,
+  ]);
 
   if (!isOpen) return null;
 
@@ -228,13 +303,133 @@ export function PropertyFormModal({
     setImageUrls((prev) => prev.filter((_, idx) => idx !== index));
   }
 
+  async function handleDeedFilesSelected(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setError(null);
+
+    const remainingSlots = PROPERTY_LIMITS.deedImageUrlsMaxCount - deedImageUrls.length;
+    if (remainingSlots <= 0) {
+      setError(`อัปโหลดรูปภาพโฉนดที่ดินได้สูงสุด ${PROPERTY_LIMITS.deedImageUrlsMaxCount} รูปต่อประกาศ`);
+      return;
+    }
+
+    const selectedFiles = Array.from(files).slice(0, remainingSlots);
+    const invalidFile = selectedFiles.find((f) => !f.type.startsWith('image/'));
+    if (invalidFile) {
+      setError(`ไฟล์ "${invalidFile.name}" ไม่ใช่รูปภาพ กรุณาเลือกไฟล์ JPG, PNG หรือ WebP`);
+      return;
+    }
+
+    setProcessingDeedImages(true);
+    try {
+      const compressed = await Promise.all(selectedFiles.map((file) => compressImageFile(file)));
+      setDeedImageUrls((prev) =>
+        [...prev, ...compressed].slice(0, PROPERTY_LIMITS.deedImageUrlsMaxCount)
+      );
+      if (files.length > remainingSlots) {
+        setError(
+          `เพิ่มรูปโฉนดที่ดินแล้ว ${remainingSlots} รูป (จำกัดสูงสุด ${PROPERTY_LIMITS.deedImageUrlsMaxCount} รูปต่อประกาศ)`
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถประมวลผลรูปภาพโฉนดที่ดินได้');
+    } finally {
+      setProcessingDeedImages(false);
+      if (deedFileInputRef.current) {
+        deedFileInputRef.current.value = '';
+      }
+    }
+  }
+
+  function handleAddDeedCustomUrl() {
+    const trimmed = deedCustomUrlInput.trim();
+    if (!trimmed) return;
+    setError(null);
+    if (deedImageUrls.length >= PROPERTY_LIMITS.deedImageUrlsMaxCount) {
+      setError(`เพิ่มรูปภาพโฉนดที่ดินได้สูงสุด ${PROPERTY_LIMITS.deedImageUrlsMaxCount} รูป`);
+      return;
+    }
+    if (deedImageUrls.includes(trimmed)) {
+      setDeedCustomUrlInput('');
+      return;
+    }
+    setDeedImageUrls((prev) => [...prev, trimmed]);
+    setDeedCustomUrlInput('');
+  }
+
+  function handleRemoveDeedImage(index: number) {
+    setDeedImageUrls((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  async function handleAdminFilesSelected(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setError(null);
+
+    const remainingSlots = PROPERTY_LIMITS.adminImageUrlsMaxCount - adminImageUrls.length;
+    if (remainingSlots <= 0) {
+      setError(`อัปโหลดรูปภาพลับเฉพาะ Admin ได้สูงสุด ${PROPERTY_LIMITS.adminImageUrlsMaxCount} รูปต่อประกาศ`);
+      return;
+    }
+
+    const selectedFiles = Array.from(files).slice(0, remainingSlots);
+    const invalidFile = selectedFiles.find((f) => !f.type.startsWith('image/'));
+    if (invalidFile) {
+      setError(`ไฟล์ "${invalidFile.name}" ไม่ใช่รูปภาพ กรุณาเลือกไฟล์ JPG, PNG หรือ WebP`);
+      return;
+    }
+
+    setProcessingAdminImages(true);
+    try {
+      const compressed = await Promise.all(selectedFiles.map((file) => compressImageFile(file)));
+      setAdminImageUrls((prev) =>
+        [...prev, ...compressed].slice(0, PROPERTY_LIMITS.adminImageUrlsMaxCount)
+      );
+      if (files.length > remainingSlots) {
+        setError(
+          `เพิ่มรูปเอกสารลับเฉพาะ Admin แล้ว ${remainingSlots} รูป (จำกัดสูงสุด ${PROPERTY_LIMITS.adminImageUrlsMaxCount} รูป)`
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถประมวลผลรูปภาพลับเฉพาะ Admin ได้');
+    } finally {
+      setProcessingAdminImages(false);
+      if (adminFileInputRef.current) {
+        adminFileInputRef.current.value = '';
+      }
+    }
+  }
+
+  function handleAddAdminCustomUrl() {
+    const trimmed = adminCustomUrlInput.trim();
+    if (!trimmed) return;
+    setError(null);
+    if (adminImageUrls.length >= PROPERTY_LIMITS.adminImageUrlsMaxCount) {
+      setError(`เพิ่มรูปเอกสารลับเฉพาะ Admin ได้สูงสุด ${PROPERTY_LIMITS.adminImageUrlsMaxCount} รูป`);
+      return;
+    }
+    if (adminImageUrls.includes(trimmed)) {
+      setAdminCustomUrlInput('');
+      return;
+    }
+    setAdminImageUrls((prev) => [...prev, trimmed]);
+    setAdminCustomUrlInput('');
+  }
+
+  function handleRemoveAdminImage(index: number) {
+    setAdminImageUrls((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
 
     const numPrice = Number(price);
     const numArea = Number(areaSqm);
-    const numLand = Number(landSqw) || 0;
+    const numLand = combineLandSqw(
+      Number(landRai) || 0,
+      Number(landNgan) || 0,
+      Number(landWah) || 0
+    );
 
     if (title.trim().length < PROPERTY_LIMITS.titleMin) {
       setError(`ชื่อประกาศต้องมีอย่างน้อย ${PROPERTY_LIMITS.titleMin} ตัวอักษร`);
@@ -252,6 +447,10 @@ export function PropertyFormModal({
       setError('กรุณาระบุพื้นที่ใช้สอยที่มากกว่า 0 ตร.ม.');
       return;
     }
+    if (!Number.isFinite(numLand) || numLand > PROPERTY_LIMITS.areaMax) {
+      setError(`ขนาดที่ดินรวมต้องไม่เกิน ${PROPERTY_LIMITS.areaMax.toLocaleString('th-TH')} ตารางวา`);
+      return;
+    }
     if (addressSummary.trim().length < PROPERTY_LIMITS.addressSummaryMin) {
       setError('กรุณาระบุทำเลหรือถนนโดยสังเขป');
       return;
@@ -259,6 +458,22 @@ export function PropertyFormModal({
     if (imageUrls.length === 0) {
       setError('กรุณาอัปโหลดหรือเลือกรูปภาพอย่างน้อย 1 รูป');
       return;
+    }
+
+    const totalImageBytes =
+      imageUrls.reduce((sum, u) => sum + u.length, 0) +
+      deedImageUrls.reduce((sum, u) => sum + u.length, 0);
+    if (totalImageBytes > 860000) {
+      setError('ขนาดรวมของรูปภาพทั้งหมด (รวมรูปโฉนดที่ดิน) เกินขีดจำกัดฐานข้อมูล กรุณาลดจำนวนหรือใช้ลิงก์ URL รูปภาพ');
+      return;
+    }
+
+    if (isAdmin) {
+      const totalAdminBytes = adminImageUrls.reduce((sum, u) => sum + u.length, 0);
+      if (totalAdminBytes > 650000) {
+        setError('ขนาดรวมของรูปภาพลับเฉพาะ Admin เกินขีดจำกัดฐานข้อมูล กรุณาลดจำนวนรูปหรือใช้ลิงก์ URL');
+        return;
+      }
     }
 
     const highlights = highlightsText
@@ -289,6 +504,14 @@ export function PropertyFormModal({
           latitude,
           longitude,
           imageUrls,
+          deedImageUrls,
+          deedPublic,
+          ...(isAdmin
+            ? {
+                adminNotes: adminNotes.trim(),
+                adminImageUrls,
+              }
+            : {}),
           description: description.trim(),
           highlights,
         },
@@ -328,10 +551,10 @@ export function PropertyFormModal({
         {!user ? (
           <div className="p-8 text-center space-y-4">
             <h3 className="text-lg font-semibold text-zinc-900">
-              กรุณาเข้าสู่ระบบด้วย Google (Gmail)
+              กรุณาเข้าสู่ระบบด้วยบัญชี Admin หรือ Agent
             </h3>
             <p className="text-sm text-zinc-600 max-w-md mx-auto">
-              เพื่อความปลอดภัยและความน่าเชื่อถือของประกาศ ระบบกำหนดให้ผู้ลงประกาศยืนยันตัวตนด้วยบัญชี Gmail ก่อนบันทึกข้อมูลลง Firebase
+              การสร้างและแก้ไขประกาศโครงการสงวนสิทธิ์เฉพาะผู้ดูแลระบบ (Admin) และนายหน้า (Agent) ที่ได้รับอนุญาตเท่านั้น
             </p>
             <button
               type="button"
@@ -341,10 +564,68 @@ export function PropertyFormModal({
               เข้าสู่ระบบด้วย Gmail
             </button>
           </div>
+        ) : !canManageListings ? (
+          <div className="p-8 text-center space-y-4">
+            <h3 className="text-lg font-semibold text-zinc-900">
+              ไม่มีสิทธิ์แก้ไขข้อมูลโครงการ
+            </h3>
+            <p className="text-sm text-zinc-600 max-w-md mx-auto">
+              บัญชีของคุณอยู่ในระดับลูกค้า (Customer) คุณสามารถเข้าชมรายละเอียดโครงการ ดูแผนที่ และส่งคำถามหรือนัดชมโครงการได้ที่หน้าโครงการ หากต้องการสิทธิ์ Agent กรุณาติดต่อผู้ดูแลระบบ
+            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-5 py-2.5 bg-stone-100 text-zinc-900 text-sm font-medium rounded-lg hover:bg-stone-200 transition-colors cursor-pointer"
+            >
+              กลับไปหน้าโครงการ
+            </button>
+          </div>
+        ) : editingProperty && !isAdmin && editingProperty.ownerId !== user.uid ? (
+          <div className="p-8 text-center space-y-4">
+            <h3 className="text-lg font-semibold text-zinc-900">
+              ไม่สามารถแก้ไขประกาศของผู้อื่นได้
+            </h3>
+            <p className="text-sm text-zinc-600 max-w-md mx-auto">
+              นายหน้า (Agent) สามารถแก้ไขและจัดการได้เฉพาะประกาศโครงการของตนเองเท่านั้น
+            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-5 py-2.5 bg-stone-100 text-zinc-900 text-sm font-medium rounded-lg hover:bg-stone-200 transition-colors cursor-pointer"
+            >
+              ปิดหน้าต่าง
+            </button>
+          </div>
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-              <div className="sm:col-span-8">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-zinc-700 mb-1">การแสดงผล</label>
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#FAFAF8] border border-stone-200 rounded-lg">
+                  <span className="text-xs font-medium text-zinc-700 truncate">
+                    {visibility === 'public' ? 'เปิด' : 'ปิด'}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={visibility === 'public'}
+                    aria-label="เปิดหรือปิดการแสดงผลประกาศ"
+                    onClick={() =>
+                      setVisibility((prev) => (prev === 'public' ? 'hidden' : 'public'))
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                      visibility === 'public' ? 'bg-[#1B4332]' : 'bg-stone-300'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                        visibility === 'public' ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+              <div className="sm:col-span-6">
                 <label className="block text-xs font-medium text-zinc-700 mb-1">
                   ชื่อประกาศ / ชื่อโครงการ *
                 </label>
@@ -374,7 +655,7 @@ export function PropertyFormModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-medium text-zinc-700 mb-1">ประเภท</label>
                 <select
@@ -404,17 +685,6 @@ export function PropertyFormModal({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-zinc-700 mb-1">การแสดงผล</label>
-                <select
-                  value={visibility}
-                  onChange={(e) => setVisibility(e.target.value as VisibilityType)}
-                  className="w-full px-3 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg"
-                >
-                  <option value="public">เผยแพร่สาธารณะ</option>
-                  <option value="hidden">ซ่อนชั่วคราว</option>
-                </select>
-              </div>
-              <div>
                 <label className="block text-xs font-medium text-zinc-700 mb-1">ราคาขาย (บาท) *</label>
                 <input
                   type="number"
@@ -428,8 +698,8 @@ export function PropertyFormModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-              <div>
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-4">
+              <div className="col-span-3 sm:col-span-2">
                 <label className="block text-xs font-medium text-zinc-700 mb-1">
                   พื้นที่ใช้สอย (ตร.ม.) *
                 </label>
@@ -443,20 +713,68 @@ export function PropertyFormModal({
                   className="w-full px-3 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg tabular-nums"
                 />
               </div>
-              <div>
+              <div className="col-span-3 sm:col-span-4">
                 <label className="block text-xs font-medium text-zinc-700 mb-1">
-                  ที่ดิน (ตร.ว.)
+                  ที่ดิน (ไร่ / งาน / ตารางวา)
                 </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={PROPERTY_LIMITS.areaMax}
-                  value={landSqw}
-                  onChange={(e) => setLandSqw(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg tabular-nums"
-                />
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      aria-label="จำนวนไร่"
+                      placeholder="1"
+                      value={landRai}
+                      onChange={(e) => setLandRai(e.target.value)}
+                      className="w-full pl-3 pr-10 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg tabular-nums"
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-500">
+                      ไร่
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      aria-label="จำนวนงาน"
+                      placeholder="1"
+                      value={landNgan}
+                      onChange={(e) => setLandNgan(e.target.value)}
+                      className="w-full pl-3 pr-11 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg tabular-nums"
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-500">
+                      งาน
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      aria-label="จำนวนตารางวา"
+                      placeholder="10"
+                      value={landWah}
+                      onChange={(e) => setLandWah(e.target.value)}
+                      className="w-full pl-3 pr-12 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg tabular-nums"
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-500">
+                      ตร.ว.
+                    </span>
+                  </div>
+                </div>
+                <p className="mt-1 text-[11px] text-zinc-500 tabular-nums">
+                  ตัวอย่าง: 1 ไร่ 1 งาน 10 ตร.ว. · รวม{' '}
+                  {combineLandSqw(
+                    Number(landRai) || 0,
+                    Number(landNgan) || 0,
+                    Number(landWah) || 0
+                  ).toLocaleString('th-TH')}{' '}
+                  ตร.ว.
+                </p>
               </div>
-              <div>
+              <div className="col-span-1 sm:col-span-2">
                 <label className="block text-xs font-medium text-zinc-700 mb-1">ห้องนอน</label>
                 <input
                   type="number"
@@ -467,7 +785,7 @@ export function PropertyFormModal({
                   className="w-full px-3 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg tabular-nums"
                 />
               </div>
-              <div>
+              <div className="col-span-1 sm:col-span-2">
                 <label className="block text-xs font-medium text-zinc-700 mb-1">ห้องน้ำ</label>
                 <input
                   type="number"
@@ -478,7 +796,7 @@ export function PropertyFormModal({
                   className="w-full px-3 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg tabular-nums"
                 />
               </div>
-              <div>
+              <div className="col-span-1 sm:col-span-2">
                 <label className="block text-xs font-medium text-zinc-700 mb-1">ที่จอดรถ</label>
                 <input
                   type="number"
@@ -518,7 +836,7 @@ export function PropertyFormModal({
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-700 mb-1">
-                  ทำเลโดยสังเขป / ถนน *
+                  ถนน
                 </label>
                 <input
                   type="text"
@@ -708,6 +1026,161 @@ export function PropertyFormModal({
               </div>
             </div>
 
+            {/* Land Title Deed Multi-Image Upload (Max 6) */}
+            <div className="space-y-3 bg-[#FAFAF8] border border-stone-200 rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <FileText className="w-4 h-4 text-[#1B4332] shrink-0 mt-0.5" />
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-900">
+                      รูปภาพโฉนดที่ดิน / เอกสารสิทธิ์ที่ดิน (ไม่บังคับ)
+                    </label>
+                    <p className="text-[11px] text-zinc-500">
+                      อัปโหลดรูปภาพโฉนดที่ดิน น.ส.4 จ. หรือผังแปลงที่ดินได้สูงสุด {PROPERTY_LIMITS.deedImageUrlsMaxCount} รูป
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-medium text-zinc-600 tabular-nums shrink-0">
+                  {deedImageUrls.length}/{PROPERTY_LIMITS.deedImageUrlsMaxCount} รูป
+                </span>
+              </div>
+
+              {/* Public / Private Deed Permission Toggle Switch */}
+              <div className="flex items-center justify-between gap-4 bg-white border border-stone-200 rounded-lg px-3.5 py-2.5">
+                <div className="flex items-start gap-2.5">
+                  {deedPublic ? (
+                    <Eye className="w-4 h-4 text-[#1B4332] shrink-0 mt-0.5" />
+                  ) : (
+                    <Lock className="w-4 h-4 text-[#8C6D46] shrink-0 mt-0.5" />
+                  )}
+                  <div>
+                    <p className="text-xs font-semibold text-zinc-900">
+                      อนุญาตให้คนทั่วไปดูรูปภาพโฉนดที่ดิน
+                    </p>
+                    <p className="text-[11px] text-zinc-500">
+                      {deedPublic
+                        ? 'เปิดอยู่ — ผู้เข้าชมทั่วไปสามารถเปิดดูรูปโฉนดที่ดินของประกาศนี้ได้'
+                        : 'ปิดอยู่ — ซ่อนจากคนทั่วไป (เห็นได้เฉพาะผู้ดูแลระบบและเจ้าของประกาศ)'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={deedPublic}
+                  aria-label="อนุญาตให้คนทั่วไปดูรูปภาพโฉนดที่ดิน"
+                  onClick={() => setDeedPublic((prev) => !prev)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    deedPublic ? 'bg-[#1B4332]' : 'bg-stone-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      deedPublic ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {deedImageUrls.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {deedImageUrls.map((url, idx) => (
+                    <div
+                      key={`deed-${idx}-${url.slice(0, 32)}`}
+                      className="group relative aspect-[4/3] rounded-lg overflow-hidden bg-stone-200 border border-stone-200"
+                    >
+                      <img
+                        src={url}
+                        alt={`โฉนดที่ดินที่ ${idx + 1}`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-2">
+                        <span className="text-[11px] font-medium text-white">
+                          โฉนดที่ {idx + 1}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`ลบรูปโฉนดที่ดินที่ ${idx + 1}`}
+                        onClick={() => handleRemoveDeedImage(idx)}
+                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-red-700 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingDeed(true);
+                }}
+                onDragLeave={() => setIsDraggingDeed(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingDeed(false);
+                  void handleDeedFilesSelected(e.dataTransfer.files);
+                }}
+                onClick={() => deedFileInputRef.current?.click()}
+                className={`border border-dashed rounded-lg p-4 text-center cursor-pointer transition-colors ${
+                  isDraggingDeed
+                    ? 'border-[#1B4332] bg-[#1B4332]/5'
+                    : 'border-stone-300 bg-white hover:border-[#1B4332]'
+                }`}
+              >
+                <input
+                  ref={deedFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={(e) => void handleDeedFilesSelected(e.target.files)}
+                  className="hidden"
+                />
+                <div className="flex flex-col items-center gap-1.5">
+                  <Upload className="w-5 h-5 text-[#1B4332]" />
+                  <p className="text-xs font-medium text-zinc-800">
+                    {processingDeedImages
+                      ? 'กำลังประมวลผลรูปภาพโฉนดที่ดิน...'
+                      : `คลิกเพื่ออัปโหลดรูปภาพโฉนดที่ดิน หรือลากไฟล์มาวางที่นี่ (สูงสุด ${PROPERTY_LIMITS.deedImageUrlsMaxCount} รูป)`}
+                  </p>
+                  <p className="text-[11px] text-zinc-500">
+                    รองรับ JPG, PNG, WebP (จำกัดไม่เกิน {PROPERTY_LIMITS.deedImageUrlsMaxCount} รูปต่อประกาศ)
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="url"
+                  value={deedCustomUrlInput}
+                  onChange={(e) => setDeedCustomUrlInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddDeedCustomUrl();
+                    }
+                  }}
+                  placeholder="หรือวางลิงก์ URL รูปภาพโฉนดที่ดินเพิ่มเติม (https://...)"
+                  className="flex-1 px-3 py-2 text-xs font-mono bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-[#1B4332]"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddDeedCustomUrl}
+                  disabled={
+                    !deedCustomUrlInput.trim() ||
+                    deedImageUrls.length >= PROPERTY_LIMITS.deedImageUrlsMaxCount
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium bg-white border border-stone-200 rounded-lg text-zinc-800 hover:border-stone-300 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>เพิ่มรูปโฉนด</span>
+                </button>
+              </div>
+            </div>
+
             <div>
               <div className="flex justify-between mb-1">
                 <label className="text-xs font-medium text-zinc-700">
@@ -742,6 +1215,142 @@ export function PropertyFormModal({
               />
             </div>
 
+            {isAdmin && (
+              <div className="space-y-3 bg-amber-50/40 border border-amber-200 rounded-xl p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <ShieldCheck className="w-4 h-4 text-[#8C6D46] shrink-0 mt-0.5" />
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-900">
+                        รายละเอียดโครงการสำหรับ Admin* (ข้อมูลพิเศษ — Admin ดูได้คนเดียว)
+                      </label>
+                      <p className="text-[11px] text-zinc-600">
+                        ข้อมูลลับเฉพาะผู้ดูแลระบบเท่านั้น (คนทั่วไปและนายหน้าจะมองไม่เห็น) เหมาะสำหรับเลขที่โฉนด ชื่อเจ้าของเดิม หรือเงื่อนไขพิเศษ
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[11px] text-zinc-500 tabular-nums shrink-0">
+                    {adminNotes.length}/{PROPERTY_LIMITS.adminNotesMax}
+                  </span>
+                </div>
+
+                <textarea
+                  rows={3}
+                  maxLength={PROPERTY_LIMITS.adminNotesMax}
+                  placeholder="ระบุข้อมูลพิเศษสำหรับ Admin เช่น เลขที่โฉนดที่ดิน, ชื่อผู้ถือกรรมสิทธิ์, เบอร์ติดต่อเจ้าของที่ดิน, ราคาสุทธิ หรือหมายเหตุลับ (เว้นว่างได้หากไม่มี)..."
+                  value={adminNotes}
+                  onChange={(e) => setAdminNotes(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-amber-200/80 rounded-lg focus:outline-none focus:border-[#8C6D46]"
+                />
+
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[11px] font-medium text-zinc-700">
+                      รูปภาพโฉนด / เอกสารลับเฉพาะ Admin ดูได้คนเดียว (ไม่บังคับ)
+                    </p>
+                    <span className="text-[11px] text-zinc-500 tabular-nums">
+                      {adminImageUrls.length}/{PROPERTY_LIMITS.adminImageUrlsMaxCount} รูป
+                    </span>
+                  </div>
+
+                  {adminImageUrls.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {adminImageUrls.map((url, idx) => (
+                        <div
+                          key={`admin-img-${idx}-${url.slice(0, 24)}`}
+                          className="group relative aspect-[4/3] rounded-lg overflow-hidden bg-stone-200 border border-amber-200"
+                        >
+                          <img
+                            src={url}
+                            alt={`เอกสารลับ Admin ที่ ${idx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-2">
+                            <span className="text-[11px] font-medium text-white">
+                              Admin เท่านั้น #{idx + 1}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`ลบรูปเอกสารลับ Admin ที่ ${idx + 1}`}
+                            onClick={() => handleRemoveAdminImage(idx)}
+                            className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-red-700 transition-colors cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDraggingAdmin(true);
+                    }}
+                    onDragLeave={() => setIsDraggingAdmin(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDraggingAdmin(false);
+                      void handleAdminFilesSelected(e.dataTransfer.files);
+                    }}
+                    onClick={() => adminFileInputRef.current?.click()}
+                    className={`border border-dashed rounded-lg p-3 text-center cursor-pointer transition-colors ${
+                      isDraggingAdmin
+                        ? 'border-[#8C6D46] bg-amber-50'
+                        : 'border-amber-300/80 bg-white hover:border-[#8C6D46]'
+                    }`}
+                  >
+                    <input
+                      ref={adminFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={(e) => void handleAdminFilesSelected(e.target.files)}
+                      className="hidden"
+                    />
+                    <div className="flex items-center justify-center gap-2 text-xs text-zinc-700">
+                      <Upload className="w-4 h-4 text-[#8C6D46]" />
+                      <span>
+                        {processingAdminImages
+                          ? 'กำลังประมวลผลรูปภาพลับ...'
+                          : `อัปโหลดรูปโฉนด / เอกสารลับเฉพาะ Admin (สูงสุด ${PROPERTY_LIMITS.adminImageUrlsMaxCount} รูป)`}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="url"
+                      value={adminCustomUrlInput}
+                      onChange={(e) => setAdminCustomUrlInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddAdminCustomUrl();
+                        }
+                      }}
+                      placeholder="หรือวาง URL เอกสารลับเฉพาะ Admin (https://...)"
+                      className="flex-1 px-3 py-1.5 text-xs font-mono bg-white border border-amber-200/80 rounded-lg focus:outline-none focus:border-[#8C6D46]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddAdminCustomUrl}
+                      disabled={
+                        !adminCustomUrlInput.trim() ||
+                        adminImageUrls.length >= PROPERTY_LIMITS.adminImageUrlsMaxCount
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-white border border-amber-200 rounded-lg text-zinc-800 hover:border-amber-300 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>เพิ่มรูป</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {error && (
               <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                 {error}
@@ -758,7 +1367,7 @@ export function PropertyFormModal({
               </button>
               <button
                 type="submit"
-                disabled={submitting || processingImages}
+                disabled={submitting || processingImages || processingDeedImages || processingAdminImages}
                 className="px-5 py-2.5 bg-[#1B4332] text-white text-sm font-medium rounded-lg hover:bg-[#143326] transition-colors cursor-pointer disabled:opacity-50"
               >
                 {submitting
