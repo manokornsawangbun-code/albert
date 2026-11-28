@@ -17,6 +17,7 @@ import {
 import {
   auth,
   db,
+  googleCalendarProvider,
   googleProvider,
   googleSheetsProvider,
   handleFirestoreError,
@@ -47,19 +48,24 @@ interface FirebaseContextValue {
   isSigningIn: boolean;
   isConnectingSheets: boolean;
   sheetsAccessToken: string | null;
+  isConnectingCalendar: boolean;
+  calendarAccessToken: string | null;
   authError: string | null;
   clearAuthError: () => void;
   signInWithGoogle: () => Promise<void>;
   connectGoogleSheets: () => Promise<string | null>;
   clearSheetsAccessToken: () => void;
+  connectGoogleCalendar: () => Promise<string | null>;
+  clearCalendarAccessToken: () => void;
   signOutUser: () => Promise<void>;
   updatePrivateContact: (phone: string, preferredProvince: string) => Promise<void>;
 }
 
 const FirebaseContext = createContext<FirebaseContextValue | undefined>(undefined);
 
-// In-memory access token cache (never persisted to localStorage or sessionStorage)
+// In-memory access token caches (never persisted to localStorage or sessionStorage)
 let cachedSheetsAccessToken: string | null = null;
+let cachedCalendarAccessToken: string | null = null;
 
 export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -71,6 +77,10 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [isConnectingSheets, setIsConnectingSheets] = useState(false);
   const [sheetsAccessToken, setSheetsAccessToken] = useState<string | null>(
     cachedSheetsAccessToken
+  );
+  const [isConnectingCalendar, setIsConnectingCalendar] = useState(false);
+  const [calendarAccessToken, setCalendarAccessToken] = useState<string | null>(
+    cachedCalendarAccessToken
   );
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -133,7 +143,9 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       setUser(nextUser);
       if (!nextUser) {
         cachedSheetsAccessToken = null;
+        cachedCalendarAccessToken = null;
         setSheetsAccessToken(null);
+        setCalendarAccessToken(null);
         setUserPublic(null);
         setUserPrivate(null);
         setCoAdminUid(null);
@@ -275,10 +287,46 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const clearCalendarAccessToken = useCallback(() => {
+    cachedCalendarAccessToken = null;
+    setCalendarAccessToken(null);
+  }, []);
+
+  const connectGoogleCalendar = useCallback(async (): Promise<string | null> => {
+    setAuthError(null);
+    setIsConnectingCalendar(true);
+    try {
+      const result = await signInWithPopup(auth, googleCalendarProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (!credential?.accessToken) {
+        throw new Error('ไม่สามารถรับสิทธิ์เข้าถึง Google Calendar ได้ กรุณาลองใหม่อีกครั้ง');
+      }
+      cachedCalendarAccessToken = credential.accessToken;
+      setCalendarAccessToken(credential.accessToken);
+      return credential.accessToken;
+    } catch (error: unknown) {
+      const code = (error as { code?: string })?.code;
+      if (code === 'auth/popup-closed-by-user') {
+        throw new Error('คุณปิดหน้าต่างยืนยันสิทธิ์ Google ก่อนดำเนินการเสร็จสิ้น');
+      }
+      if (code === 'auth/popup-blocked') {
+        throw new Error('เบราว์เซอร์บล็อกป๊อปอัป กรุณาอนุญาตป๊อปอัปเพื่อเชื่อมต่อ Google Calendar');
+      }
+      if (error instanceof Error && error.message) {
+        throw error;
+      }
+      throw new Error('ไม่สามารถเชื่อมต่อกับ Google Calendar ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setIsConnectingCalendar(false);
+    }
+  }, []);
+
   const signOutUser = useCallback(async () => {
     setAuthError(null);
     cachedSheetsAccessToken = null;
+    cachedCalendarAccessToken = null;
     setSheetsAccessToken(null);
+    setCalendarAccessToken(null);
     await signOut(auth);
   }, []);
 
@@ -332,11 +380,15 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         isSigningIn,
         isConnectingSheets,
         sheetsAccessToken,
+        isConnectingCalendar,
+        calendarAccessToken,
         authError,
         clearAuthError: () => setAuthError(null),
         signInWithGoogle,
         connectGoogleSheets,
         clearSheetsAccessToken,
+        connectGoogleCalendar,
+        clearCalendarAccessToken,
         signOutUser,
         updatePrivateContact,
       }}

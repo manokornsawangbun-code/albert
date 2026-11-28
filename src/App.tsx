@@ -57,6 +57,7 @@ function ModPropertyApp() {
     toggleFavorite,
     createInquiry,
     updateInquiryStatus,
+    updateInquiryDate,
     updateUserRole,
   } = useModPropertyData();
 
@@ -597,6 +598,7 @@ function ModPropertyApp() {
             buyerInquiries={buyerInquiries}
             sellerInquiries={canManageListings ? sellerInquiries : []}
             onUpdateInquiryStatus={updateInquiryStatus}
+            onUpdateInquiryDate={updateInquiryDate}
             onOpenPropertyById={(id) => {
               setSelectedPropertyId(id);
             }}

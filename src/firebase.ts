@@ -5,6 +5,7 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/calendar.events',
 ] as const;
 
 const app = initializeApp(firebaseConfig);
@@ -17,10 +18,12 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const googleSheetsProvider = new GoogleAuthProvider();
-for (const scope of SCOPES) {
-  googleSheetsProvider.addScope(scope);
-}
+googleSheetsProvider.addScope('https://www.googleapis.com/auth/spreadsheets');
 googleSheetsProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const googleCalendarProvider = new GoogleAuthProvider();
+googleCalendarProvider.addScope('https://www.googleapis.com/auth/calendar.events');
+googleCalendarProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',

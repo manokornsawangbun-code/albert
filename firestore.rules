@@ -236,6 +236,8 @@ service cloud.firestore {
           'preferredDate', 'message', 'status',
           'confirmedByUid', 'confirmedByName', 'confirmedByRole',
           'confirmedByPhone', 'confirmationNote',
+          'completedByUid', 'completedByName', 'completedByRole',
+          'completedByPhone', 'completionNote',
           'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == inquiryId && isValidId(data.id)
@@ -254,6 +256,11 @@ service cloud.firestore {
         && (!('confirmedByRole' in data) || (data.confirmedByRole is string && data.confirmedByRole.size() >= 0 && data.confirmedByRole.size() <= 60))
         && (!('confirmedByPhone' in data) || (data.confirmedByPhone is string && data.confirmedByPhone.size() >= 0 && data.confirmedByPhone.size() <= 30))
         && (!('confirmationNote' in data) || (data.confirmationNote is string && data.confirmationNote.size() >= 0 && data.confirmationNote.size() <= 300))
+        && (!('completedByUid' in data) || (data.completedByUid is string && isValidId(data.completedByUid)))
+        && (!('completedByName' in data) || (data.completedByName is string && data.completedByName.size() >= 1 && data.completedByName.size() <= 80))
+        && (!('completedByRole' in data) || (data.completedByRole is string && data.completedByRole.size() >= 0 && data.completedByRole.size() <= 60))
+        && (!('completedByPhone' in data) || (data.completedByPhone is string && data.completedByPhone.size() >= 0 && data.completedByPhone.size() <= 30))
+        && (!('completionNote' in data) || (data.completionNote is string && data.completionNote.size() >= 0 && data.completionNote.size() <= 300))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -552,6 +559,11 @@ service cloud.firestore {
         && !('confirmedByRole' in incoming())
         && !('confirmedByPhone' in incoming())
         && !('confirmationNote' in incoming())
+        && !('completedByUid' in incoming())
+        && !('completedByName' in incoming())
+        && !('completedByRole' in incoming())
+        && !('completedByPhone' in incoming())
+        && !('completionNote' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/properties/$(incoming().propertyId))
@@ -584,28 +596,46 @@ service cloud.firestore {
                 && ('confirmedByName' in incoming())
                 && incoming().confirmedByName.size() >= 1
                 && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'status', 'confirmedByUid', 'confirmedByName',
+                  'status', 'preferredDate', 'confirmedByUid', 'confirmedByName',
                   'confirmedByRole', 'confirmedByPhone', 'confirmationNote', 'updatedAt'
                 ])
               ) ||
               (
                 isAgent()
                 && existing().status in ['confirmed', 'waiting']
-                && incoming().status == existing().status
+                && incoming().status in ['confirmed', 'waiting']
                 && ('confirmedByUid' in incoming())
                 && incoming().confirmedByUid == request.auth.uid
                 && ('confirmedByName' in incoming())
                 && incoming().confirmedByName.size() >= 1
                 && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'confirmedByUid', 'confirmedByName',
+                  'status', 'preferredDate', 'confirmedByUid', 'confirmedByName',
                   'confirmedByRole', 'confirmedByPhone', 'confirmationNote', 'updatedAt'
                 ])
               ) ||
               (
                 isAgent()
+                && existing().status in ['confirmed', 'waiting']
+                && incoming().status == 'completed'
+                && ('completedByUid' in incoming())
+                && incoming().completedByUid == request.auth.uid
+                && ('completedByName' in incoming())
+                && incoming().completedByName.size() >= 1
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'completedByUid', 'completedByName',
+                  'completedByRole', 'completedByPhone', 'completionNote', 'updatedAt'
+                ])
+              ) ||
+              (
+                isAgent()
+                && existing().status in ['confirmed', 'waiting']
+                && incoming().status == existing().status
+                && incoming().diff(existing()).affectedKeys().hasOnly(['preferredDate', 'updatedAt'])
+              ) ||
+              (
+                isAgent()
                 && (
                   (existing().status == 'confirmed' && incoming().status == 'waiting') ||
-                  (existing().status in ['confirmed', 'waiting'] && incoming().status == 'completed') ||
                   incoming().status == 'cancelled'
                 )
                 && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])

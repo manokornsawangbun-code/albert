@@ -30,6 +30,7 @@ import {
   VALID_ID_REGEX,
   type AssignableRole,
   type FavoriteItem,
+  type InquiryCompletionInput,
   type InquiryConfirmationInput,
   type InquiryStatus,
   type ListingType,
@@ -972,10 +973,44 @@ export function useModPropertyData() {
     async (
       inquiryId: string,
       status: InquiryStatus,
-      confirmation?: InquiryConfirmationInput
+      confirmation?: InquiryConfirmationInput,
+      completion?: InquiryCompletionInput
     ): Promise<void> => {
       if (!user) return;
       try {
+        if (status === 'completed' || completion) {
+          const cleanName = sanitizeText(
+            completion?.completedByName ?? '',
+            INQUIRY_LIMITS.completedByNameMax
+          );
+          if (cleanName.length < INQUIRY_LIMITS.completedByNameMin) {
+            throw new Error('กรุณาระบุชื่อ Agent หรือพนักงานผู้ดูแลการเข้าชมเสร็จสิ้น');
+          }
+          const cleanRole = sanitizeText(
+            completion?.completedByRole ?? '',
+            INQUIRY_LIMITS.completedByRoleMax
+          );
+          const cleanPhone = sanitizeText(
+            completion?.completedByPhone ?? '',
+            INQUIRY_LIMITS.completedByPhoneMax
+          );
+          const cleanNote = sanitizeText(
+            completion?.completionNote ?? '',
+            INQUIRY_LIMITS.completionNoteMax
+          );
+
+          await updateDoc(doc(db, 'inquiries', inquiryId), {
+            status,
+            completedByUid: user.uid,
+            completedByName: cleanName,
+            completedByRole: cleanRole,
+            completedByPhone: cleanPhone,
+            completionNote: cleanNote,
+            updatedAt: serverTimestamp(),
+          });
+          return;
+        }
+
         if (status === 'confirmed' || confirmation) {
           const cleanName = sanitizeText(
             confirmation?.confirmedByName ?? '',
@@ -996,9 +1031,15 @@ export function useModPropertyData() {
             confirmation?.confirmationNote ?? '',
             INQUIRY_LIMITS.confirmationNoteMax
           );
+          const cleanDate = confirmation?.preferredDate
+            ? sanitizeText(confirmation.preferredDate, INQUIRY_LIMITS.preferredDateMax)
+            : '';
 
           await updateDoc(doc(db, 'inquiries', inquiryId), {
             status,
+            ...(cleanDate.length >= INQUIRY_LIMITS.preferredDateMin
+              ? { preferredDate: cleanDate }
+              : {}),
             confirmedByUid: user.uid,
             confirmedByName: cleanName,
             confirmedByRole: cleanRole,
@@ -1021,6 +1062,74 @@ export function useModPropertyData() {
       }
     },
     [user]
+  );
+
+  const updateInquiryDate = useCallback(
+    async (
+      inquiryId: string,
+      preferredDate: string,
+      confirmation?: InquiryConfirmationInput,
+      nextStatus?: 'confirmed' | 'waiting'
+    ): Promise<void> => {
+      if (!user) return;
+      if (!canManageListings) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) หรือนายหน้า (Agent) เท่านั้นที่สามารถเปลี่ยนวันนัดชมได้');
+      }
+      const cleanDate = sanitizeText(preferredDate, INQUIRY_LIMITS.preferredDateMax);
+      if (cleanDate.length < INQUIRY_LIMITS.preferredDateMin) {
+        throw new Error('กรุณาเลือกวันที่นัดหมายที่ถูกต้อง');
+      }
+      try {
+        if (confirmation) {
+          const cleanName = sanitizeText(
+            confirmation.confirmedByName ?? '',
+            INQUIRY_LIMITS.confirmedByNameMax
+          );
+          if (cleanName.length < INQUIRY_LIMITS.confirmedByNameMin) {
+            throw new Error('กรุณาระบุชื่อ Agent หรือพนักงานผู้ยืนยันการเปลี่ยนวันนัด');
+          }
+          const cleanRole = sanitizeText(
+            confirmation.confirmedByRole ?? '',
+            INQUIRY_LIMITS.confirmedByRoleMax
+          );
+          const cleanPhone = sanitizeText(
+            confirmation.confirmedByPhone ?? '',
+            INQUIRY_LIMITS.confirmedByPhoneMax
+          );
+          const cleanNote = sanitizeText(
+            confirmation.confirmationNote ?? '',
+            INQUIRY_LIMITS.confirmationNoteMax
+          );
+
+          await updateDoc(doc(db, 'inquiries', inquiryId), {
+            ...(nextStatus ? { status: nextStatus } : {}),
+            preferredDate: cleanDate,
+            confirmedByUid: user.uid,
+            confirmedByName: cleanName,
+            confirmedByRole: cleanRole,
+            confirmedByPhone: cleanPhone,
+            confirmationNote: cleanNote,
+            updatedAt: serverTimestamp(),
+          });
+          return;
+        }
+
+        await updateDoc(doc(db, 'inquiries', inquiryId), {
+          preferredDate: cleanDate,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          (error.message.includes('กรุณาระบุชื่อ Agent') ||
+            error.message.includes('กรุณาเลือกวันที่นัดหมาย'))
+        ) {
+          throw error;
+        }
+        handleFirestoreError(error, OperationType.UPDATE, `inquiries/${inquiryId}`);
+      }
+    },
+    [user, canManageListings]
   );
 
   const updateUserRole = useCallback(
@@ -1101,6 +1210,7 @@ export function useModPropertyData() {
     toggleFavorite,
     createInquiry,
     updateInquiryStatus,
+    updateInquiryDate,
     updateUserRole,
     USER_LIMITS,
   };

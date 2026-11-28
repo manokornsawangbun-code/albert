@@ -114,15 +114,28 @@ export interface ViewingInquiry {
   confirmedByRole?: string;
   confirmedByPhone?: string;
   confirmationNote?: string;
+  completedByUid?: string;
+  completedByName?: string;
+  completedByRole?: string;
+  completedByPhone?: string;
+  completionNote?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
 
 export interface InquiryConfirmationInput {
+  preferredDate?: string;
   confirmedByName: string;
   confirmedByRole?: string;
   confirmedByPhone?: string;
   confirmationNote?: string;
+}
+
+export interface InquiryCompletionInput {
+  completedByName: string;
+  completedByRole?: string;
+  completedByPhone?: string;
+  completionNote?: string;
 }
 
 export const PROPERTY_LIMITS = {
@@ -173,6 +186,11 @@ export const INQUIRY_LIMITS = {
   confirmedByRoleMax: 60,
   confirmedByPhoneMax: 30,
   confirmationNoteMax: 300,
+  completedByNameMin: 1,
+  completedByNameMax: 80,
+  completedByRoleMax: 60,
+  completedByPhoneMax: 30,
+  completionNoteMax: 300,
 } as const;
 
 export const USER_LIMITS = {
