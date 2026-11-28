@@ -220,6 +220,7 @@ function ModPropertyApp() {
         isSheetsLinked={isSheetsLinked}
         favoritesCount={favorites.length}
         pendingInquiriesCount={pendingInquiriesCount}
+        ownInquiriesCount={buyerInquiries.length}
       />
 
       {authError && (
@@ -592,8 +593,9 @@ function ModPropertyApp() {
 
         {activeView === 'inquiries' && (
           <InquiriesAndProfileView
+            properties={properties}
             buyerInquiries={buyerInquiries}
-            sellerInquiries={sellerInquiries}
+            sellerInquiries={canManageListings ? sellerInquiries : []}
             onUpdateInquiryStatus={updateInquiryStatus}
             onOpenPropertyById={(id) => {
               setSelectedPropertyId(id);
@@ -655,16 +657,18 @@ function ModPropertyApp() {
                 ลงประกาศขาย
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setActiveView('inquiries');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="hover:text-zinc-900 cursor-pointer"
-            >
-              นัดชมโครงการ
-            </button>
+            {(canManageListings || (Boolean(user) && buyerInquiries.length > 0)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('inquiries');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="hover:text-zinc-900 cursor-pointer"
+              >
+                {canManageListings ? 'นัดชมโครงการ' : 'นัดชมของฉัน'}
+              </button>
+            )}
             {isAdmin && (
               <button
                 type="button"

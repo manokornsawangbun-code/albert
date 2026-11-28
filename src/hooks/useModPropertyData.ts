@@ -976,7 +976,7 @@ export function useModPropertyData() {
     ): Promise<void> => {
       if (!user) return;
       try {
-        if (status === 'confirmed') {
+        if (status === 'confirmed' || confirmation) {
           const cleanName = sanitizeText(
             confirmation?.confirmedByName ?? '',
             INQUIRY_LIMITS.confirmedByNameMax

@@ -1,5 +1,13 @@
 import { useState, useRef, useEffect } from 'react';
-import { FileSpreadsheet, LogOut, Menu, X } from 'lucide-react';
+import {
+  CalendarCheck,
+  FileSpreadsheet,
+  LogOut,
+  Menu,
+  PlusCircle,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
 import { USER_ROLE_LABELS } from '../types/property';
 
@@ -15,6 +23,7 @@ interface NavbarProps {
   isSheetsLinked?: boolean;
   favoritesCount: number;
   pendingInquiriesCount: number;
+  ownInquiriesCount: number;
 }
 
 export function Navbar({
@@ -25,6 +34,7 @@ export function Navbar({
   isSheetsLinked = false,
   favoritesCount,
   pendingInquiriesCount,
+  ownInquiriesCount,
 }: NavbarProps) {
   const {
     user,
@@ -52,6 +62,8 @@ export function Navbar({
   }, []);
 
   const displayName = userPublic?.displayName || user?.displayName || user?.email?.split('@')[0] || 'บัญชีผู้ใช้';
+  const canAccessInquiriesNav =
+    canManageListings || (Boolean(user) && ownInquiriesCount > 0);
 
   const navLinkClass = (active: boolean) =>
     `relative py-1.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
@@ -114,13 +126,17 @@ export function Navbar({
               ลงประกาศขาย
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => onNavigate('inquiries')}
-            className={navLinkClass(activeView === 'inquiries')}
-          >
-            นัดชมโครงการ{user && pendingInquiriesCount > 0 ? ` (${pendingInquiriesCount})` : ''}
-          </button>
+          {canAccessInquiriesNav && (
+            <button
+              type="button"
+              onClick={() => onNavigate('inquiries')}
+              className={navLinkClass(activeView === 'inquiries')}
+            >
+              {canManageListings
+                ? `นัดชมโครงการ${user && pendingInquiriesCount > 0 ? ` (${pendingInquiriesCount})` : ''}`
+                : `นัดชมของฉัน (${ownInquiriesCount})`}
+            </button>
+          )}
           {isAdmin && (
             <button
               type="button"
@@ -184,17 +200,17 @@ export function Navbar({
               </button>
 
               {menuOpen && (
-                <div className="absolute right-0 mt-2 w-64 ios-glass-panel rounded-2xl py-2 z-50">
-                  <div className="px-4 py-2.5 border-b border-stone-100">
-                    <p className="text-sm font-medium text-zinc-900 truncate">{displayName}</p>
-                    <p className="text-xs text-zinc-500 truncate">{user.email}</p>
+                <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-[#F4FBFA]/94 backdrop-blur-2xl backdrop-saturate-180 border border-white/95 shadow-[0_20px_48px_-14px_rgba(12,42,38,0.32),inset_0_1px_0_rgba(255,255,255,0.95)] p-2.5 space-y-1.5 z-50">
+                  <div className="px-2.5 pt-1 pb-2.5 border-b border-teal-900/10">
+                    <p className="text-sm font-semibold text-zinc-900 truncate">{displayName}</p>
+                    <p className="text-xs text-zinc-600 truncate">{user.email}</p>
                     <span
-                      className={`mt-1 inline-block text-[11px] font-medium ${
+                      className={`mt-1.5 inline-block px-2 py-0.5 rounded-lg text-[11px] font-semibold border ${
                         isAdmin
-                          ? 'text-[#1B4332]'
+                          ? 'bg-[#DCF4EC] text-[#1B4332] border-[#1B4332]/20'
                           : userRole === 'agent'
-                          ? 'text-[#8C6D46]'
-                          : 'text-zinc-500'
+                          ? 'bg-amber-50 text-[#7A5C38] border-amber-200/80'
+                          : 'bg-white/85 text-zinc-700 border-zinc-200/80'
                       }`}
                     >
                       สิทธิ์: {USER_ROLE_LABELS[userRole]}
@@ -206,9 +222,16 @@ export function Navbar({
                       setMenuOpen(false);
                       onNavigate('inquiries');
                     }}
-                    className="w-full text-left px-4 py-2.5 text-xs text-zinc-700 hover:bg-stone-50 transition-colors cursor-pointer"
+                    className="w-full flex items-center gap-2.5 text-left px-3 py-2.5 rounded-xl text-[13px] font-medium text-zinc-900 bg-white/85 hover:bg-white border border-teal-900/10 hover:border-[#1B4332]/35 shadow-2xs active:scale-[0.99] transition-all cursor-pointer"
                   >
-                    {canManageListings ? 'จัดการคำถามและนัดชมโครงการ' : 'คำถามและนัดชมโครงการ'}
+                    <CalendarCheck className="w-4 h-4 text-[#1B4332] shrink-0" />
+                    <span className="truncate">
+                      {canManageListings
+                        ? 'จัดการคำถามและนัดชมโครงการ'
+                        : ownInquiriesCount > 0
+                        ? `นัดชมโครงการของฉัน (${ownInquiriesCount})`
+                        : 'ข้อมูลติดต่อส่วนตัว'}
+                    </span>
                   </button>
                   {canManageListings && (
                     <button
@@ -217,9 +240,10 @@ export function Navbar({
                         setMenuOpen(false);
                         onOpenCreateProperty();
                       }}
-                      className="w-full text-left px-4 py-2.5 text-xs text-zinc-700 hover:bg-stone-50 transition-colors cursor-pointer"
+                      className="w-full flex items-center gap-2.5 text-left px-3 py-2.5 rounded-xl text-[13px] font-medium text-zinc-900 bg-white/85 hover:bg-white border border-teal-900/10 hover:border-[#1B4332]/35 shadow-2xs active:scale-[0.99] transition-all cursor-pointer"
                     >
-                      ลงประกาศขายอสังหาริมทรัพย์
+                      <PlusCircle className="w-4 h-4 text-[#1B4332] shrink-0" />
+                      <span className="truncate">ลงประกาศขายอสังหาริมทรัพย์</span>
                     </button>
                   )}
                   {isAdmin && (
@@ -229,21 +253,22 @@ export function Navbar({
                         setMenuOpen(false);
                         onNavigate('roles');
                       }}
-                      className="w-full text-left px-4 py-2.5 text-xs text-[#1B4332] font-medium hover:bg-stone-50 transition-colors cursor-pointer"
+                      className="w-full flex items-center gap-2.5 text-left px-3 py-2.5 rounded-xl text-[13px] font-semibold text-[#143326] bg-[#DFF4ED]/90 hover:bg-[#D0EFE4] border border-[#1B4332]/20 hover:border-[#1B4332]/40 shadow-2xs active:scale-[0.99] transition-all cursor-pointer"
                     >
-                      จัดการสิทธิ์ผู้ใช้ (Admin / Agent / ลูกค้า)
+                      <ShieldCheck className="w-4 h-4 text-[#1B4332] shrink-0" />
+                      <span className="truncate">จัดการสิทธิ์ผู้ใช้ (Admin / Agent / ลูกค้า)</span>
                     </button>
                   )}
-                  <div className="border-t border-stone-100 mt-1 pt-1">
+                  <div className="border-t border-teal-900/10 pt-1.5 mt-1">
                     <button
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
                         void signOutUser();
                       }}
-                      className="w-full flex items-center gap-2 px-4 py-2.5 text-xs text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] font-medium text-red-700 bg-red-50/85 hover:bg-red-100/95 border border-red-200/80 active:scale-[0.99] transition-all cursor-pointer"
                     >
-                      <LogOut className="w-3.5 h-3.5" />
+                      <LogOut className="w-4 h-4 shrink-0" />
                       <span>ออกจากระบบ</span>
                     </button>
                   </div>
@@ -297,16 +322,20 @@ export function Navbar({
               ลงประกาศขาย
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              onNavigate('inquiries');
-              setMobileNavOpen(false);
-            }}
-            className="text-left py-2 text-sm font-medium text-zinc-800"
-          >
-            นัดชมโครงการ
-          </button>
+          {canAccessInquiriesNav && (
+            <button
+              type="button"
+              onClick={() => {
+                onNavigate('inquiries');
+                setMobileNavOpen(false);
+              }}
+              className="text-left py-2 text-sm font-medium text-zinc-800"
+            >
+              {canManageListings
+                ? `นัดชมโครงการ${user && pendingInquiriesCount > 0 ? ` (${pendingInquiriesCount})` : ''}`
+                : `นัดชมของฉัน (${ownInquiriesCount})`}
+            </button>
+          )}
           {isAdmin && (
             <button
               type="button"

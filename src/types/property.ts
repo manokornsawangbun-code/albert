@@ -4,7 +4,7 @@ export type PropertyType = 'house' | 'condo' | 'townhome' | 'villa' | 'land';
 export type ListingType = 'sale' | 'rent';
 export type PropertyStatus = 'available' | 'reserved' | 'sold';
 export type VisibilityType = 'public' | 'hidden';
-export type InquiryStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
+export type InquiryStatus = 'pending' | 'confirmed' | 'waiting' | 'completed' | 'cancelled';
 
 export type UserRole = 'admin' | 'agent' | 'customer' | 'member';
 export type AssignableRole = 'admin' | 'agent' | 'customer';
@@ -201,8 +201,9 @@ export const PROPERTY_STATUS_LABELS: Record<PropertyStatus, string> = {
 
 export const INQUIRY_STATUS_LABELS: Record<InquiryStatus, string> = {
   pending: 'รอยืนยันนัดหมาย',
-  confirmed: 'ยืนยันนัดชมแล้ว',
-  completed: 'เข้าชมเรียบร้อย',
+  confirmed: 'ยืนยันการนัดชม',
+  waiting: 'รอการเข้าชม',
+  completed: 'เข้าชมเสร็จสิ้น',
   cancelled: 'ยกเลิกแล้ว',
 };
 

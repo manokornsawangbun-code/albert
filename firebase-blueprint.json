@@ -385,7 +385,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["pending", "confirmed", "completed", "cancelled"],
+          "enum": ["pending", "confirmed", "waiting", "completed", "cancelled"],
           "description": "Workflow status."
         },
         "confirmedByUid": {
@@ -418,6 +418,37 @@
           "minLength": 0,
           "maxLength": 300,
           "description": "Optional confirmation note or meeting instructions."
+        },
+        "completedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the Agent or Admin account who marked the viewing completed."
+        },
+        "completedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Name of the Agent or Staff member who handled and completed the viewing."
+        },
+        "completedByRole": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60,
+          "description": "Optional role or position of the Agent or Staff member who completed the viewing."
+        },
+        "completedByPhone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 30,
+          "description": "Optional contact phone number of the Agent or Staff member who completed the viewing."
+        },
+        "completionNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Optional viewing completion summary or follow-up note."
         },
         "createdAt": {
           "type": "string",

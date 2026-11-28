@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Check,
+  Clock,
   Mail,
   Pencil,
   Phone,
@@ -17,6 +18,7 @@ import {
   USER_ROLE_LABELS,
   type InquiryConfirmationInput,
   type InquiryStatus,
+  type PropertyListing,
   type ViewingInquiry,
 } from '../types/property';
 
@@ -27,7 +29,25 @@ const STAFF_ROLE_PRESETS = [
   'ผู้ดูแลระบบ',
 ] as const;
 
+const APPOINTMENT_STEPS: ReadonlyArray<{
+  key: 'confirmed' | 'waiting' | 'completed';
+  stepNumber: number;
+  label: string;
+}> = [
+  { key: 'confirmed', stepNumber: 1, label: 'ยืนยันการนัดชม' },
+  { key: 'waiting', stepNumber: 2, label: 'รอการเข้าชม' },
+  { key: 'completed', stepNumber: 3, label: 'เข้าชมเสร็จสิ้น' },
+];
+
+function getAppointmentStepRank(status: InquiryStatus): number {
+  if (status === 'confirmed') return 1;
+  if (status === 'waiting') return 2;
+  if (status === 'completed') return 3;
+  return 0;
+}
+
 interface InquiriesAndProfileViewProps {
+  properties: PropertyListing[];
   buyerInquiries: ViewingInquiry[];
   sellerInquiries: ViewingInquiry[];
   onUpdateInquiryStatus: (
@@ -39,6 +59,7 @@ interface InquiriesAndProfileViewProps {
 }
 
 export function InquiriesAndProfileView({
+  properties,
   buyerInquiries,
   sellerInquiries,
   onUpdateInquiryStatus,
@@ -69,6 +90,15 @@ export function InquiriesAndProfileView({
   const [confirmNote, setConfirmNote] = useState('');
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [submittingConfirm, setSubmittingConfirm] = useState(false);
+
+  const propertyCodeById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const property of properties) {
+      const code = property.productCode?.trim();
+      if (code) map.set(property.id, code);
+    }
+    return map;
+  }, [properties]);
 
   useEffect(() => {
     if (!canManageListings && tab === 'seller') {
@@ -127,7 +157,7 @@ export function InquiriesAndProfileView({
     setConfirmError(null);
   }
 
-  async function handleSubmitConfirmation(e: React.FormEvent, inquiryId: string) {
+  async function handleSubmitConfirmation(e: React.FormEvent, inq: ViewingInquiry) {
     e.preventDefault();
     const trimmedName = staffName.trim();
     if (!trimmedName) {
@@ -135,10 +165,13 @@ export function InquiriesAndProfileView({
       return;
     }
 
+    const targetStatus: InquiryStatus =
+      inq.status === 'waiting' ? 'waiting' : 'confirmed';
+
     setSubmittingConfirm(true);
     setConfirmError(null);
     try {
-      await onUpdateInquiryStatus(inquiryId, 'confirmed', {
+      await onUpdateInquiryStatus(inq.id, targetStatus, {
         confirmedByName: trimmedName,
         confirmedByRole: staffRole.trim(),
         confirmedByPhone: staffPhone.trim(),
@@ -168,7 +201,9 @@ export function InquiriesAndProfileView({
     }
   }
 
-  const activeList = tab === 'buyer' ? buyerInquiries : sellerInquiries;
+  const effectiveTab: 'buyer' | 'seller' = canManageListings ? tab : 'buyer';
+  const ownBuyerInquiries = buyerInquiries.filter((inq) => inq.buyerId === user.uid);
+  const activeList = effectiveTab === 'seller' ? sellerInquiries : ownBuyerInquiries;
 
   return (
     <section className="max-w-[1200px] mx-auto px-6 py-10 space-y-10">
@@ -178,12 +213,12 @@ export function InquiriesAndProfileView({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/65 pb-4">
             <div>
               <h2 className="text-2xl font-semibold text-zinc-900">
-                {canManageListings ? 'จัดการคำถามและนัดชมโครงการ' : 'คำถามและนัดชมโครงการของคุณ'}
+                {canManageListings ? 'จัดการคำถามและนัดชมโครงการ' : 'นัดชมโครงการที่คุณส่งไว้'}
               </h2>
               <p className="text-sm text-zinc-600 mt-0.5">
                 {canManageListings
                   ? 'ติดตามคำขอชมโครงการและยืนยันนัดหมายจากผู้สนใจทั้งหมดแบบเรียลไทม์'
-                  : 'ติดตามสถานะคำถามและวันนัดหมายเข้าชมโครงการที่คุณส่งถึงผู้ดูแล'}
+                  : 'แสดงเฉพาะรายการคำถามและนัดชมโครงการที่คุณเป็นผู้ส่งเท่านั้น'}
               </p>
             </div>
 
@@ -221,12 +256,12 @@ export function InquiriesAndProfileView({
           {activeList.length === 0 ? (
             <div className="ios-glass-panel rounded-2xl p-10 text-center space-y-2">
               <p className="text-sm font-medium text-zinc-900">
-                {tab === 'buyer'
+                {effectiveTab === 'buyer'
                   ? 'ยังไม่มีคำถามหรือรายการนัดชมที่คุณส่งไว้'
                   : 'ยังไม่มีผู้ติดต่อส่งคำถามหรือขอนัดชมโครงการ'}
               </p>
               <p className="text-xs text-zinc-600">
-                {tab === 'buyer'
+                {effectiveTab === 'buyer'
                   ? 'เลือกดูโครงการที่สนใจแล้วส่งคำถามหรือนัดชมได้ทันที'
                   : 'เมื่อมีผู้สนใจส่งคำถามหรือนัดชมในโครงการ รายการจะปรากฏที่นี่'}
               </p>
@@ -247,9 +282,12 @@ export function InquiriesAndProfileView({
                         <button
                           type="button"
                           onClick={() => onOpenPropertyById(inq.propertyId)}
-                          className="text-base font-semibold text-zinc-900 hover:text-[#1B4332] text-left transition-colors cursor-pointer"
+                          className="inline-flex flex-wrap items-center gap-2 text-base font-semibold text-zinc-900 hover:text-[#1B4332] text-left transition-colors cursor-pointer"
                         >
-                          {inq.propertyTitle}
+                          <span className="font-mono text-xs font-semibold tracking-wide tabular-nums px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-[#1B4332] to-[#1F5E4E] text-[#F2FBF8] border border-white/35 shadow-[0_4px_12px_-4px_rgba(27,67,50,0.5)] shrink-0">
+                            {propertyCodeById.get(inq.propertyId) || inq.propertyId}
+                          </span>
+                          <span>{inq.propertyTitle}</span>
                         </button>
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-600">
                           <span className="inline-flex items-center gap-1">
@@ -259,8 +297,10 @@ export function InquiriesAndProfileView({
                           <span aria-hidden="true">·</span>
                           <span
                             className={
-                              inq.status === 'confirmed'
+                              inq.status === 'confirmed' || inq.status === 'completed'
                                 ? 'text-[#1B4332] font-medium'
+                                : inq.status === 'waiting'
+                                ? 'text-teal-800 font-medium'
                                 : inq.status === 'cancelled'
                                 ? 'text-red-700 font-medium'
                                 : 'text-zinc-900 font-medium'
@@ -272,7 +312,7 @@ export function InquiriesAndProfileView({
                       </div>
 
                       <div className="flex items-center gap-2">
-                        {tab === 'buyer' && inq.status === 'pending' && (
+                        {effectiveTab === 'buyer' && inq.status === 'pending' && (
                           <button
                             type="button"
                             onClick={() => void onUpdateInquiryStatus(inq.id, 'cancelled')}
@@ -283,8 +323,10 @@ export function InquiriesAndProfileView({
                           </button>
                         )}
 
-                        {tab === 'seller' &&
-                          (inq.status === 'pending' || inq.status === 'confirmed') && (
+                        {effectiveTab === 'seller' &&
+                          (inq.status === 'pending' ||
+                            inq.status === 'confirmed' ||
+                            inq.status === 'waiting') && (
                             <>
                               {inq.status === 'pending' && (
                                 <button
@@ -297,13 +339,31 @@ export function InquiriesAndProfileView({
                                   className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#1B4332] hover:bg-[#143326] rounded-xl shadow-xs transition-colors cursor-pointer"
                                 >
                                   <Check className="w-3.5 h-3.5" />
-                                  <span>{isConfirmFormOpen ? 'ซ่อนฟอร์มยืนยัน' : 'ยืนยันนัดชม'}</span>
+                                  <span>
+                                    {isConfirmFormOpen ? 'ซ่อนฟอร์มยืนยัน' : 'ยืนยันการนัดชม'}
+                                  </span>
                                 </button>
                               )}
                               {inq.status === 'confirmed' && (
                                 <button
                                   type="button"
-                                  onClick={() => void onUpdateInquiryStatus(inq.id, 'completed')}
+                                  onClick={() => {
+                                    if (isConfirmFormOpen) closeConfirmationForm();
+                                    void onUpdateInquiryStatus(inq.id, 'waiting');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#1B4332] hover:bg-[#143326] rounded-xl shadow-xs transition-colors cursor-pointer"
+                                >
+                                  <Clock className="w-3.5 h-3.5" />
+                                  <span>รอการเข้าชม</span>
+                                </button>
+                              )}
+                              {inq.status === 'waiting' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isConfirmFormOpen) closeConfirmationForm();
+                                    void onUpdateInquiryStatus(inq.id, 'completed');
+                                  }}
                                   className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#1B4332] hover:bg-[#143326] rounded-xl shadow-xs transition-colors cursor-pointer"
                                 >
                                   <Check className="w-3.5 h-3.5" />
@@ -325,6 +385,58 @@ export function InquiriesAndProfileView({
                       </div>
                     </div>
 
+                    {/* 3-Step Appointment Progress Indicator */}
+                    {inq.status !== 'cancelled' && (() => {
+                      const currentRank = getAppointmentStepRank(inq.status);
+                      return (
+                        <div className="bg-white/48 backdrop-blur-md border border-white/80 rounded-xl px-3.5 py-2.5">
+                          <div className="grid grid-cols-3 gap-2">
+                            {APPOINTMENT_STEPS.map((step) => {
+                              const isCompletedStep = currentRank >= step.stepNumber;
+                              const isCurrentStep = currentRank === step.stepNumber;
+                              const isNextActionable =
+                                effectiveTab === 'seller' &&
+                                currentRank === step.stepNumber - 1;
+
+                              return (
+                                <div
+                                  key={step.key}
+                                  className="flex items-center gap-2 min-w-0"
+                                >
+                                  <span
+                                    className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-semibold shrink-0 transition-colors ${
+                                      isCompletedStep
+                                        ? 'bg-[#1B4332] text-white shadow-xs'
+                                        : isNextActionable
+                                        ? 'bg-[#DCF4EC] text-[#1B4332] border border-[#1B4332]/40'
+                                        : 'bg-white/75 text-zinc-500 border border-zinc-300/70'
+                                    }`}
+                                  >
+                                    {isCompletedStep ? (
+                                      <Check className="w-3 h-3" />
+                                    ) : (
+                                      step.stepNumber
+                                    )}
+                                  </span>
+                                  <span
+                                    className={`text-xs truncate ${
+                                      isCurrentStep
+                                        ? 'font-semibold text-[#1B4332]'
+                                        : isCompletedStep
+                                        ? 'font-medium text-zinc-800'
+                                        : 'text-zinc-500'
+                                    }`}
+                                  >
+                                    {step.label}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     <p className="text-sm text-zinc-800 bg-white/52 backdrop-blur-md border border-white/75 rounded-xl p-3">
                       {inq.message}
                     </p>
@@ -343,7 +455,9 @@ export function InquiriesAndProfileView({
 
                     {/* Confirmed Agent / Staff Summary Strip (visible to both Buyer and Seller/Admin) */}
                     {hasConfirmedByInfo &&
-                      (inq.status === 'confirmed' || inq.status === 'completed') &&
+                      (inq.status === 'confirmed' ||
+                        inq.status === 'waiting' ||
+                        inq.status === 'completed') &&
                       !isConfirmFormOpen && (
                         <div className="bg-[#DCF4EC]/72 backdrop-blur-md border border-[#1B4332]/20 rounded-xl p-3.5 space-y-1.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -365,16 +479,17 @@ export function InquiriesAndProfileView({
                               )}
                             </div>
 
-                            {tab === 'seller' && inq.status === 'confirmed' && (
-                              <button
-                                type="button"
-                                onClick={() => openConfirmationForm(inq)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#1B4332] bg-white/65 hover:bg-white/90 border border-white/80 rounded-lg transition-colors cursor-pointer"
-                              >
-                                <Pencil className="w-3 h-3" />
-                                <span>แก้ไขข้อมูลผู้ยืนยัน</span>
-                              </button>
-                            )}
+                            {effectiveTab === 'seller' &&
+                              (inq.status === 'confirmed' || inq.status === 'waiting') && (
+                                <button
+                                  type="button"
+                                  onClick={() => openConfirmationForm(inq)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#1B4332] bg-white/65 hover:bg-white/90 border border-white/80 rounded-lg transition-colors cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>แก้ไขข้อมูลผู้ยืนยัน</span>
+                                </button>
+                              )}
                           </div>
 
                           {inq.confirmationNote && (
@@ -386,9 +501,9 @@ export function InquiriesAndProfileView({
                       )}
 
                     {/* Inline Agent / Staff Confirmation Form */}
-                    {tab === 'seller' && isConfirmFormOpen && (
+                    {effectiveTab === 'seller' && isConfirmFormOpen && (
                       <form
-                        onSubmit={(e) => void handleSubmitConfirmation(e, inq.id)}
+                        onSubmit={(e) => void handleSubmitConfirmation(e, inq)}
                         className="bg-[#DEF4F1]/75 backdrop-blur-xl border border-white/85 rounded-2xl p-4 space-y-3.5 shadow-sm"
                       >
                         <div className="flex items-start justify-between gap-3">
@@ -396,7 +511,7 @@ export function InquiriesAndProfileView({
                             <div className="flex items-center gap-1.5 text-sm font-semibold text-[#1B4332]">
                               <ShieldCheck className="w-4 h-4 shrink-0" />
                               <span>
-                                {inq.status === 'confirmed'
+                                {inq.status === 'confirmed' || inq.status === 'waiting'
                                   ? 'แก้ไขข้อมูล Agent / พนักงานผู้ยืนยันนัดหมาย'
                                   : 'ระบุข้อมูล Agent / พนักงานผู้ยืนยันนัดหมาย'}
                               </span>
@@ -521,9 +636,9 @@ export function InquiriesAndProfileView({
                             <span>
                               {submittingConfirm
                                 ? 'กำลังบันทึก...'
-                                : inq.status === 'confirmed'
+                                : inq.status === 'confirmed' || inq.status === 'waiting'
                                 ? 'บันทึกข้อมูลผู้ยืนยัน'
-                                : 'บันทึกและยืนยันนัดชม'}
+                                : 'บันทึกและยืนยันการนัดชม'}
                             </span>
                           </button>
                         </div>

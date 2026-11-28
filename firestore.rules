@@ -248,7 +248,7 @@ service cloud.firestore {
         && data.buyerPhone is string && data.buyerPhone.size() >= 8 && data.buyerPhone.size() <= 25
         && data.preferredDate is string && data.preferredDate.size() >= 4 && data.preferredDate.size() <= 30
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
-        && data.status is string && data.status in ['pending', 'confirmed', 'completed', 'cancelled']
+        && data.status is string && data.status in ['pending', 'confirmed', 'waiting', 'completed', 'cancelled']
         && (!('confirmedByUid' in data) || (data.confirmedByUid is string && isValidId(data.confirmedByUid)))
         && (!('confirmedByName' in data) || (data.confirmedByName is string && data.confirmedByName.size() >= 1 && data.confirmedByName.size() <= 80))
         && (!('confirmedByRole' in data) || (data.confirmedByRole is string && data.confirmedByRole.size() >= 0 && data.confirmedByRole.size() <= 60))
@@ -534,13 +534,11 @@ service cloud.firestore {
     match /inquiries/{inquiryId} {
       allow get: if isValidId(inquiryId) && isSignedIn() && (
         existing().buyerId == request.auth.uid ||
-        existing().propertyOwnerId == request.auth.uid ||
         isAdmin() ||
         isAgent()
       );
       allow list: if isSignedIn() && (
         existing().buyerId == request.auth.uid ||
-        existing().propertyOwnerId == request.auth.uid ||
         isAdmin() ||
         isAgent()
       );
@@ -570,7 +568,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            existing().status in ['pending', 'confirmed'] && (
+            existing().status in ['pending', 'confirmed', 'waiting'] && (
               (
                 existing().buyerId == request.auth.uid
                 && existing().status == 'pending'
@@ -592,8 +590,8 @@ service cloud.firestore {
               ) ||
               (
                 isAgent()
-                && existing().status == 'confirmed'
-                && incoming().status == 'confirmed'
+                && existing().status in ['confirmed', 'waiting']
+                && incoming().status == existing().status
                 && ('confirmedByUid' in incoming())
                 && incoming().confirmedByUid == request.auth.uid
                 && ('confirmedByName' in incoming())
@@ -605,7 +603,11 @@ service cloud.firestore {
               ) ||
               (
                 isAgent()
-                && incoming().status in ['completed', 'cancelled']
+                && (
+                  (existing().status == 'confirmed' && incoming().status == 'waiting') ||
+                  (existing().status in ['confirmed', 'waiting'] && incoming().status == 'completed') ||
+                  incoming().status == 'cancelled'
+                )
                 && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
               )
             )
