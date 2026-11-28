@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { Building2, Plus, Trash2 } from 'lucide-react';
+import { Building2, FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
 import { AdminRolesView } from './components/AdminRolesView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { GoogleSheetsModal } from './components/GoogleSheetsModal';
 import { HeroSection } from './components/HeroSection';
 import { InquiriesAndProfileView } from './components/InquiriesAndProfileView';
-import { Navbar, type AppView } from './components/Navbar';
+import { BRAND_LOGO_URL, Navbar, type AppView } from './components/Navbar';
 import { PropertyCard } from './components/PropertyCard';
 import { PropertyDetailModal } from './components/PropertyDetailModal';
 import { PropertyFormModal } from './components/PropertyFormModal';
+import { PropertyPriceAnalytics } from './components/PropertyPriceAnalytics';
 import { FirebaseProvider, useFirebase } from './contexts/FirebaseContext';
 import { useModPropertyData, type PropertyFormInput } from './hooks/useModPropertyData';
 import {
@@ -33,6 +35,7 @@ function ModPropertyApp() {
   } = useFirebase();
   const {
     properties,
+    nextProductCode,
     favorites,
     buyerInquiries,
     sellerInquiries,
@@ -70,6 +73,8 @@ function ModPropertyApp() {
   });
   const [formOpen, setFormOpen] = useState(false);
   const [editingProperty, setEditingProperty] = useState<PropertyListing | null>(null);
+  const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
+  const [isSheetsLinked, setIsSheetsLinked] = useState(false);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -103,7 +108,7 @@ function ModPropertyApp() {
       if (selectedType !== 'all' && p.propertyType !== selectedType) return false;
       if (selectedProvince !== 'all' && p.province !== selectedProvince) return false;
       if (q) {
-        const haystack = `${p.title} ${p.district} ${p.province} ${p.addressSummary} ${p.description}`.toLowerCase();
+        const haystack = `${p.productCode || ''} ${p.title} ${p.district} ${p.province} ${p.addressSummary} ${p.description}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
@@ -117,10 +122,15 @@ function ModPropertyApp() {
     });
   }, [properties, canManageListings, onlyMine, user, selectedType, selectedProvince, searchQuery, sortBy]);
 
-  const featuredProperty = useMemo(
-    () => properties.find((p) => p.featured) || properties[0],
-    [properties]
-  );
+  const heroSlides = useMemo(() => {
+    const publicItems = properties.filter((p) => p.visibility === 'public');
+    const source = publicItems.length > 0 ? publicItems : properties;
+    return [...source].sort((a, b) => {
+      const bSec = b.createdAt?.seconds ?? 0;
+      const aSec = a.createdAt?.seconds ?? 0;
+      return bSec - aSec;
+    });
+  }, [properties]);
 
   const selectedProperty = useMemo(
     () => properties.find((p) => p.id === selectedPropertyId) || null,
@@ -142,11 +152,16 @@ function ModPropertyApp() {
     [properties, user]
   );
 
-  const pendingInquiriesCount = useMemo(
-    () =>
-      [...buyerInquiries, ...sellerInquiries].filter((i) => i.status === 'pending').length,
-    [buyerInquiries, sellerInquiries]
-  );
+  const pendingInquiriesCount = useMemo(() => {
+    const pendingIds = new Set<string>();
+    for (const item of buyerInquiries) {
+      if (item.status === 'pending') pendingIds.add(item.id);
+    }
+    for (const item of sellerInquiries) {
+      if (item.status === 'pending') pendingIds.add(item.id);
+    }
+    return pendingIds.size;
+  }, [buyerInquiries, sellerInquiries]);
 
   function handleExploreCatalog() {
     setActiveView('catalog');
@@ -173,7 +188,20 @@ function ModPropertyApp() {
   }
 
   return (
-    <div id="top" className="min-h-screen flex flex-col bg-[#FAFAF8] text-zinc-900">
+    <div id="top" className="relative isolate min-h-screen flex flex-col bg-[#EEF7F6] text-zinc-900 overflow-x-clip">
+      {/* iOS 26-27 Liquid Glass Ambient Wallpaper Layer */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+        <img
+          src="/src/assets/images/ios26_ambient_backdrop_1795843970994.jpg"
+          alt=""
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover object-center scale-[1.03] opacity-95"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#ECFAF8]/42 via-[#E4F6F6]/18 to-[#E8F6F5]/46" />
+        <div className="absolute -top-24 right-[-6%] w-[520px] h-[520px] rounded-full bg-teal-300/24 blur-[110px]" />
+        <div className="absolute top-[36%] left-[-10%] w-[480px] h-[480px] rounded-full bg-cyan-200/28 blur-[120px]" />
+        <div className="absolute bottom-[-12%] right-[14%] w-[460px] h-[460px] rounded-full bg-emerald-200/24 blur-[115px]" />
+      </div>
       <Navbar
         activeView={activeView}
         onNavigate={(view) => {
@@ -185,6 +213,11 @@ function ModPropertyApp() {
           setEditingProperty(null);
           setFormOpen(true);
         }}
+        onOpenGoogleSheets={() => {
+          if (!isAdmin) return;
+          setSheetsModalOpen(true);
+        }}
+        isSheetsLinked={isSheetsLinked}
         favoritesCount={favorites.length}
         pendingInquiriesCount={pendingInquiriesCount}
       />
@@ -208,7 +241,7 @@ function ModPropertyApp() {
         {activeView === 'catalog' && (
           <>
             <HeroSection
-              featuredProperty={featuredProperty}
+              featuredProperties={heroSlides}
               totalAvailable={totalAvailable}
               totalPortfolioValue={totalPortfolioValue}
               provinceCount={provinces.length}
@@ -243,13 +276,13 @@ function ModPropertyApp() {
 
                 {/* Filter Controls Bar */}
                 <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-1 p-1 bg-stone-200/70 rounded-lg overflow-x-auto max-w-full">
+                  <div className="flex items-center gap-1 p-1 ios-segmented-track rounded-xl overflow-x-auto max-w-full">
                     <button
                       type="button"
                       onClick={() => setSelectedType('all')}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                         selectedType === 'all'
-                          ? 'bg-white text-zinc-900 shadow-sm'
+                          ? 'bg-white/95 text-zinc-900 shadow-sm'
                           : 'text-zinc-600 hover:text-zinc-900'
                       }`}
                     >
@@ -260,9 +293,9 @@ function ModPropertyApp() {
                         key={typeKey}
                         type="button"
                         onClick={() => setSelectedType(typeKey)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                        className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                           selectedType === typeKey
-                            ? 'bg-white text-zinc-900 shadow-sm'
+                            ? 'bg-white/95 text-zinc-900 shadow-sm'
                             : 'text-zinc-600 hover:text-zinc-900'
                         }`}
                       >
@@ -276,7 +309,7 @@ function ModPropertyApp() {
                       aria-label="กรองตามจังหวัด"
                       value={selectedProvince}
                       onChange={(e) => setSelectedProvince(e.target.value)}
-                      className="px-3 py-2 text-xs font-medium bg-white border border-stone-200 rounded-lg text-zinc-700"
+                      className="px-3 py-2 text-xs font-medium ios-glass-subtle rounded-xl text-zinc-800 focus:outline-none focus:border-[#1B4332]"
                     >
                       <option value="all">ทุกจังหวัด</option>
                       {provinces.map((prov) => (
@@ -291,7 +324,7 @@ function ModPropertyApp() {
                     aria-label="เรียงลำดับ"
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value as SortOption)}
-                    className="px-3 py-2 text-xs font-medium bg-white border border-stone-200 rounded-lg text-zinc-700"
+                    className="px-3 py-2 text-xs font-medium ios-glass-subtle rounded-xl text-zinc-800 focus:outline-none focus:border-[#1B4332]"
                   >
                     <option value="newest">เรียงตาม: ใหม่ล่าสุด</option>
                     <option value="price-asc">ราคา: ต่ำไปสูง</option>
@@ -303,13 +336,24 @@ function ModPropertyApp() {
                     <button
                       type="button"
                       onClick={() => setOnlyMine((prev) => !prev)}
-                      className={`px-3 py-2 text-xs font-medium rounded-lg border whitespace-nowrap transition-colors cursor-pointer ${
+                      className={`px-3 py-2 text-xs font-medium rounded-xl border whitespace-nowrap transition-colors cursor-pointer ${
                         onlyMine
-                          ? 'bg-[#1B4332] text-white border-[#1B4332]'
-                          : 'bg-white text-zinc-700 border-stone-200 hover:border-stone-300'
+                          ? 'bg-[#1B4332] text-white border-[#1B4332] shadow-sm'
+                          : 'ios-glass-subtle text-zinc-800 hover:bg-white/80'
                       }`}
                     >
                       เฉพาะประกาศของฉัน
+                    </button>
+                  )}
+
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setSheetsModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl ios-glass-subtle text-zinc-900 hover:bg-white/80 whitespace-nowrap transition-colors cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F9D58] shrink-0" />
+                      <span>เชื่อมโยง Google Sheets</span>
                     </button>
                   )}
                 </div>
@@ -404,16 +448,23 @@ function ModPropertyApp() {
               )}
             </section>
 
+            <PropertyPriceAnalytics
+              properties={properties}
+              loading={loadingProperties || isSeeding}
+              selectedType={selectedType}
+              onSelectType={setSelectedType}
+            />
+
             {/* Editorial Value Proposition Section */}
-            <section className="max-w-[1200px] mx-auto px-6 py-16">
-              <div className="border-t border-stone-200 pt-12 grid grid-cols-1 md:grid-cols-3 gap-10">
+            <section className="max-w-[1200px] mx-auto px-6 py-12">
+              <div className="ios-glass-panel rounded-3xl p-8 sm:p-10 grid grid-cols-1 md:grid-cols-3 gap-10">
                 <div className="space-y-2">
                   <p className="text-xs font-medium text-[#8C6D46]">01. คัดกรองคุณภาพ</p>
                   <h3 className="text-base font-semibold text-zinc-900">
                     ข้อมูลอสังหาฯ โปร่งใสและตรวจสอบได้
                   </h3>
                   <p className="text-sm text-zinc-600 leading-relaxed">
-                    ทุกรายการระบุพื้นที่ใช้สอย ขนาดที่ดิน และสถานะการขายอย่างชัดเจน พร้อมเครื่องมือคำนวณค่างวดผ่อนชำระเบื้องต้น
+                    ทุกรายการระบุพื้นที่ใช้สอย ขนาดที่ดิน และสถานะการขายอย่างชัดเจน พร้อมข้อมูลวิเคราะห์ราคาตลาดตามประเภท
                   </p>
                 </div>
                 <div className="space-y-2">
@@ -560,9 +611,17 @@ function ModPropertyApp() {
         )}
       </main>
 
-      <footer className="border-t border-stone-200 bg-white mt-auto">
+      <footer className="border-t border-white/70 bg-[#E8F8F7]/42 backdrop-blur-2xl backdrop-saturate-180 mt-auto">
         <div className="max-w-[1200px] mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3">
+            <span className="w-7 h-7 rounded-[8px] overflow-hidden ring-1 ring-black/10 shadow-sm bg-[#112A20] shrink-0">
+              <img
+                src={BRAND_LOGO_URL}
+                alt="โลโก้ Mod-Property"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            </span>
             <span className="font-serif text-lg font-semibold text-zinc-900">
               Mod-Property
             </span>
@@ -648,6 +707,7 @@ function ModPropertyApp() {
       <PropertyFormModal
         isOpen={formOpen}
         editingProperty={editingProperty}
+        nextProductCode={nextProductCode}
         loadPrivateDeedImages={getPrivateDeedImages}
         loadAdminProjectSecret={getAdminProjectSecret}
         onClose={() => {
@@ -656,6 +716,16 @@ function ModPropertyApp() {
         }}
         onSave={handleSaveProperty}
       />
+
+      {isAdmin && (
+        <GoogleSheetsModal
+          isOpen={sheetsModalOpen}
+          onClose={() => setSheetsModalOpen(false)}
+          allProperties={properties}
+          filteredProperties={filteredProperties}
+          onLinkedStateChange={setIsSheetsLinked}
+        />
+      )}
     </div>
   );
 }

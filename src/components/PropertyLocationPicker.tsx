@@ -143,13 +143,13 @@ function PropertyLocationPickerInner({
   }
 
   return (
-    <div className="space-y-3 bg-[#FAFAF8] border border-stone-200 rounded-xl p-4">
+    <div className="space-y-3 ios-glass-subtle rounded-2xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <label className="block text-xs font-semibold text-zinc-900">
             ปักหมุดพิกัดบนแผนที่ Google Maps (ไม่บังคับ)
           </label>
-          <p className="text-[11px] text-zinc-500">
+          <p className="text-[11px] text-zinc-600">
             ค้นหาสถานที่หรือคลิกบนแผนที่เพื่อกำหนดตำแหน่งที่แม่นยำของทรัพย์สิน
           </p>
         </div>
@@ -158,7 +158,7 @@ function PropertyLocationPickerInner({
             type="button"
             disabled={resolving || (!addressSummary.trim() && !district.trim())}
             onClick={() => void handleResolveFromAddress()}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium bg-white border border-stone-200 rounded-lg text-zinc-800 hover:border-[#1B4332] cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium bg-white/70 hover:bg-white border border-white/80 rounded-xl text-zinc-800 hover:border-[#1B4332]/50 shadow-xs transition-colors cursor-pointer disabled:opacity-50"
           >
             <LocateFixed className="w-3.5 h-3.5 text-[#1B4332]" />
             <span>{resolving ? 'กำลังค้นหา...' : 'ดึงพิกัดจากที่อยู่'}</span>
@@ -167,7 +167,7 @@ function PropertyLocationPickerInner({
             <button
               type="button"
               onClick={() => onChange(null, null)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-red-700 bg-red-50/80 hover:bg-red-100/90 border border-red-200/70 rounded-xl transition-colors cursor-pointer"
             >
               <X className="w-3 h-3" />
               <span>ล้างหมุด</span>
@@ -179,7 +179,7 @@ function PropertyLocationPickerInner({
       {/* Search bar */}
       <div className="relative">
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchInput}
@@ -189,7 +189,7 @@ function PropertyLocationPickerInner({
               setDropdownOpen(true);
             }}
             placeholder="ค้นหาชื่อโครงการ ถนน ซอย หรือสถานที่ใกล้เคียง..."
-            className="w-full pl-8 pr-8 py-2 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-[#1B4332]"
+            className="w-full pl-8 pr-8 py-2 text-xs bg-white/62 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 placeholder:text-zinc-500 focus:outline-none focus:bg-white/85 focus:border-[#1B4332]/70 transition-colors"
           />
           {searchInput && (
             <button
@@ -200,7 +200,7 @@ function PropertyLocationPickerInner({
                 setDropdownOpen(false);
                 resetSession();
               }}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-800 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -208,11 +208,11 @@ function PropertyLocationPickerInner({
         </div>
 
         {dropdownOpen && (isLoading || suggestions.length > 0) && (
-          <div className="absolute left-0 right-0 top-full mt-1 z-20 bg-white border border-stone-200 rounded-lg shadow-lg overflow-hidden max-h-48 overflow-y-auto">
+          <div className="absolute left-0 right-0 top-full mt-1.5 z-20 bg-[#ECFBF9]/92 backdrop-blur-2xl backdrop-saturate-200 border border-white/80 rounded-xl shadow-xl overflow-hidden max-h-48 overflow-y-auto">
             {isLoading ? (
-              <div className="px-3 py-2 text-xs text-zinc-500">กำลังค้นหา...</div>
+              <div className="px-3 py-2 text-xs text-zinc-600">กำลังค้นหา...</div>
             ) : (
-              <ul className="divide-y divide-stone-100">
+              <ul className="divide-y divide-white/60">
                 {suggestions.map((s, idx) => {
                   const text = s.placePrediction?.text.text;
                   if (!text) return null;
@@ -221,7 +221,7 @@ function PropertyLocationPickerInner({
                       <button
                         type="button"
                         onClick={() => void handleSelectSuggestion(s)}
-                        className="w-full text-left px-3 py-2 text-xs text-zinc-800 hover:bg-[#FAFAF8] flex items-start gap-2 cursor-pointer"
+                        className="w-full text-left px-3 py-2 text-xs text-zinc-900 hover:bg-white/65 flex items-start gap-2 transition-colors cursor-pointer"
                       >
                         <MapPin className="w-3.5 h-3.5 text-[#1B4332] shrink-0 mt-0.5" />
                         <span className="line-clamp-1">{text}</span>
@@ -236,7 +236,7 @@ function PropertyLocationPickerInner({
       </div>
 
       {/* Explicit Height Map Canvas (CF2) */}
-      <div className="relative w-full h-[220px] rounded-lg overflow-hidden border border-stone-200 bg-stone-100">
+      <div className="relative w-full h-[220px] rounded-xl overflow-hidden border border-white/75 bg-teal-950/10">
         <GoogleMap
           id="property-picker-map"
           mapId="DEMO_MAP_ID"

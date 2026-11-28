@@ -382,7 +382,7 @@ function PropertyLocationMapInner({
   const externalMapsUrl = buildGoogleMapsExternalUrl(property, activeReferencePoint);
 
   return (
-    <div className="bg-white border border-stone-200 rounded-xl p-5 space-y-4">
+    <div className="ios-glass-subtle rounded-2xl p-5 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -391,14 +391,14 @@ function PropertyLocationMapInner({
               แผนที่และทำเลที่ตั้งโครงการ
             </h3>
           </div>
-          <p className="text-xs text-zinc-600">
+          <p className="text-xs text-zinc-700">
             {property.addressSummary} · {property.district}, {property.province}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           {propertyPoint && (
-            <span className="text-[11px] font-mono text-zinc-500 bg-[#FAFAF8] border border-stone-200 px-2 py-1 rounded-md tabular-nums">
+            <span className="text-[11px] font-mono text-zinc-700 bg-white/55 backdrop-blur-md border border-white/75 px-2.5 py-1 rounded-lg tabular-nums">
               {formatCoords(propertyPoint.lat, propertyPoint.lng)}
             </span>
           )}
@@ -406,7 +406,7 @@ function PropertyLocationMapInner({
             href={externalMapsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#1B4332] bg-[#1B4332]/8 hover:bg-[#1B4332]/15 rounded-md transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#1B4332] bg-white/55 hover:bg-white/80 backdrop-blur-md border border-white/75 rounded-lg transition-colors whitespace-nowrap"
           >
             <span>เปิดใน Google Maps</span>
             <ExternalLink className="w-3 h-3" />
@@ -419,7 +419,7 @@ function PropertyLocationMapInner({
         <div className="relative">
           <form onSubmit={(e) => void handleTextSearchSubmit(e)} className="flex gap-2">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchInput}
@@ -429,7 +429,7 @@ function PropertyLocationMapInner({
                   setDropdownOpen(true);
                 }}
                 placeholder="ค้นหาทำเล สถานีรถไฟฟ้า ห้าง หรือจุดสังเกตบนแผนที่..."
-                className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg focus:outline-none focus:border-[#1B4332]"
+                className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-white/58 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 placeholder:text-zinc-500 focus:outline-none focus:bg-white/85 focus:border-[#1B4332]/70 transition-colors"
               />
               {searchInput && (
                 <button
@@ -440,7 +440,7 @@ function PropertyLocationMapInner({
                     setDropdownOpen(false);
                     resetSession();
                   }}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-800 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -449,7 +449,7 @@ function PropertyLocationMapInner({
             <button
               type="submit"
               disabled={!searchInput.trim() || searchingPlace}
-              className="px-3.5 py-2 text-xs font-medium bg-[#1B4332] text-white rounded-lg hover:bg-[#143326] transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 text-xs font-medium bg-[#1B4332] text-white rounded-xl hover:bg-[#143326] shadow-xs transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {searchingPlace ? 'กำลังค้นหา...' : 'ค้นหาบนแผนที่'}
             </button>
@@ -457,14 +457,14 @@ function PropertyLocationMapInner({
 
           {/* Autocomplete Suggestions Dropdown */}
           {dropdownOpen && (suggestionsLoading || suggestions.length > 0) && (
-            <div className="absolute left-0 right-0 top-full mt-1 z-20 bg-white border border-stone-200 rounded-lg shadow-lg overflow-hidden max-h-60 overflow-y-auto">
+            <div className="absolute left-0 right-0 top-full mt-1.5 z-20 bg-[#ECFBF9]/90 backdrop-blur-2xl backdrop-saturate-200 border border-white/80 rounded-xl shadow-xl overflow-hidden max-h-60 overflow-y-auto">
               {suggestionsLoading ? (
-                <div className="px-3.5 py-2.5 text-xs text-zinc-500 flex items-center gap-2">
+                <div className="px-3.5 py-2.5 text-xs text-zinc-600 flex items-center gap-2">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>กำลังค้นหาสถานที่...</span>
                 </div>
               ) : (
-                <ul className="divide-y divide-stone-100">
+                <ul className="divide-y divide-white/60">
                   {suggestions.map((suggestion, idx) => {
                     const text = suggestion.placePrediction?.text.text;
                     if (!text) return null;
@@ -473,7 +473,7 @@ function PropertyLocationMapInner({
                         <button
                           type="button"
                           onClick={() => void handleSelectSuggestion(suggestion)}
-                          className="w-full text-left px-3.5 py-2.5 text-xs text-zinc-800 hover:bg-[#FAFAF8] flex items-start gap-2 cursor-pointer"
+                          className="w-full text-left px-3.5 py-2.5 text-xs text-zinc-900 hover:bg-white/65 flex items-start gap-2 transition-colors cursor-pointer"
                         >
                           <MapPin className="w-3.5 h-3.5 text-[#8C6D46] shrink-0 mt-0.5" />
                           <span className="line-clamp-2">{text}</span>
@@ -490,7 +490,7 @@ function PropertyLocationMapInner({
 
       {/* Map Canvas Container with Explicit Non-Zero Height (CF2) */}
       {mapFailed ? (
-        <div className="rounded-xl border border-stone-200 bg-[#FAFAF8] p-5 text-center space-y-2">
+        <div className="rounded-xl border border-white/75 bg-white/48 backdrop-blur-md p-5 text-center space-y-2">
           <p className="text-xs font-medium text-zinc-800">
             ไม่สามารถแสดงแผนที่แบบโต้ตอบได้ในขณะนี้
           </p>
@@ -508,7 +508,7 @@ function PropertyLocationMapInner({
           </a>
         </div>
       ) : (
-        <div className="relative w-full h-[300px] sm:h-[340px] rounded-xl overflow-hidden border border-stone-200 bg-stone-100">
+        <div className="relative w-full h-[300px] sm:h-[340px] rounded-xl overflow-hidden border border-white/75 bg-teal-950/10 shadow-[0_10px_28px_-16px_rgba(13,74,82,0.24)]">
           <GoogleMap
             id="property-detail-map"
             mapId="DEMO_MAP_ID"
@@ -605,7 +605,7 @@ function PropertyLocationMapInner({
           </GoogleMap>
 
           {resolvingProperty && !propertyPoint && (
-            <div className="absolute top-3 left-3 z-10 bg-white/95 backdrop-blur-sm border border-stone-200 rounded-lg px-3 py-1.5 shadow-sm flex items-center gap-2 text-xs text-zinc-700">
+            <div className="absolute top-3 left-3 z-10 ios-glass-subtle rounded-xl px-3 py-1.5 shadow-sm flex items-center gap-2 text-xs text-zinc-800">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1B4332]" />
               <span>กำลังระบุพิกัดโครงการจากที่อยู่...</span>
             </div>
@@ -650,7 +650,7 @@ function PropertyLocationMapInner({
               <button
                 type="button"
                 onClick={handleResetToProperty}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-stone-100 hover:bg-stone-200 text-zinc-800 rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-white/60 hover:bg-white/85 border border-white/75 text-zinc-800 rounded-xl transition-colors cursor-pointer"
               >
                 <Crosshair className="w-3.5 h-3.5" />
                 <span>กลับตำแหน่งทรัพย์สิน</span>
@@ -669,7 +669,7 @@ export function PropertyLocationMap(props: PropertyLocationMapProps) {
   if (!apiKey) {
     const externalUrl = buildGoogleMapsExternalUrl(props.property, null);
     return (
-      <div className="bg-white border border-stone-200 rounded-xl p-5 space-y-3">
+      <div className="ios-glass-subtle rounded-2xl p-5 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <MapPin className="w-4 h-4 text-[#1B4332]" />
@@ -685,7 +685,7 @@ export function PropertyLocationMap(props: PropertyLocationMapProps) {
             <ExternalLink className="w-3 h-3" />
           </a>
         </div>
-        <p className="text-xs text-zinc-600">
+        <p className="text-xs text-zinc-700">
           {props.property.addressSummary} · {props.property.district}, {props.property.province}
         </p>
       </div>

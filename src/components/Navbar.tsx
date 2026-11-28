@@ -1,14 +1,18 @@
 import { useState, useRef, useEffect } from 'react';
-import { LogOut, Menu, X } from 'lucide-react';
+import { FileSpreadsheet, LogOut, Menu, X } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
 import { USER_ROLE_LABELS } from '../types/property';
 
 export type AppView = 'catalog' | 'favorites' | 'inquiries' | 'roles';
 
+export const BRAND_LOGO_URL = '/src/assets/images/mod_property_logo_1795843969127.jpg';
+
 interface NavbarProps {
   activeView: AppView;
   onNavigate: (view: AppView) => void;
   onOpenCreateProperty: () => void;
+  onOpenGoogleSheets: () => void;
+  isSheetsLinked?: boolean;
   favoritesCount: number;
   pendingInquiriesCount: number;
 }
@@ -17,6 +21,8 @@ export function Navbar({
   activeView,
   onNavigate,
   onOpenCreateProperty,
+  onOpenGoogleSheets,
+  isSheetsLinked = false,
   favoritesCount,
   pendingInquiriesCount,
 }: NavbarProps) {
@@ -32,6 +38,7 @@ export function Navbar({
   } = useFirebase();
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [logoError, setLogoError] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -47,16 +54,16 @@ export function Navbar({
   const displayName = userPublic?.displayName || user?.displayName || user?.email?.split('@')[0] || 'บัญชีผู้ใช้';
 
   const navLinkClass = (active: boolean) =>
-    `relative py-1 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+    `relative py-1.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
       active
-        ? 'text-zinc-900 after:absolute after:inset-x-0 after:-bottom-0.5 after:h-px after:bg-[#1B4332]'
+        ? 'text-zinc-900 after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:rounded-full after:bg-[#1B4332]'
         : 'text-zinc-600 hover:text-zinc-900'
     }`;
 
   return (
-    <header className="sticky top-0 z-40 bg-[#FAFAF8]/95 backdrop-blur-sm border-b border-stone-200">
-      <div className="max-w-[1200px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
-        {/* Zone 1: Single-element Brand Wordmark */}
+    <header className="sticky top-0 z-40 px-3 sm:px-6 pt-3 pb-1 pointer-events-none">
+      <div className="pointer-events-auto max-w-[1200px] mx-auto px-4 sm:px-5 h-14 rounded-2xl ios-liquid-nav flex items-center justify-between gap-8">
+        {/* Zone 1: Brand Emblem & Wordmark */}
         <a
           href="#top"
           onClick={(e) => {
@@ -64,9 +71,22 @@ export function Navbar({
             onNavigate('catalog');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          className="font-serif text-xl font-semibold tracking-tight text-zinc-900 whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2.5 font-serif text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 group"
         >
-          Mod-Property
+          <span className="w-8 h-8 rounded-[9px] overflow-hidden ring-1 ring-black/10 shadow-[0_6px_14px_-4px_rgba(27,67,50,0.5)] bg-[#112A20] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-[1.03]">
+            {!logoError ? (
+              <img
+                src={BRAND_LOGO_URL}
+                alt="โลโก้ Mod-Property"
+                referrerPolicy="no-referrer"
+                onError={() => setLogoError(true)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <span className="font-serif text-sm font-semibold text-[#D9C29C]">M</span>
+            )}
+          </span>
+          <span>Mod-Property</span>
         </a>
 
         {/* Zone 2: Clean single-line text navigation links */}
@@ -112,14 +132,32 @@ export function Navbar({
           )}
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Google Sheets & Account Action */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onOpenGoogleSheets}
+              title="เชื่อมโยงและซิงค์ข้อมูลกับ Google Sheets"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-900 ios-glass-subtle hover:bg-white/75 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F9D58] shrink-0" />
+              <span>Google Sheets</span>
+              {isSheetsLinked && (
+                <span
+                  aria-label="เชื่อมโยงแล้ว"
+                  className="w-1.5 h-1.5 rounded-full bg-[#0F9D58] shrink-0"
+                />
+              )}
+            </button>
+          )}
+
           {!user ? (
             <button
               type="button"
               onClick={() => void signInWithGoogle()}
               disabled={isSigningIn}
-              className="px-4 py-2 text-xs font-medium text-white bg-[#1B4332] rounded-lg hover:bg-[#143326] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              className="px-4 py-2 text-xs font-medium text-white bg-[#1B4332] rounded-xl shadow-[0_8px_20px_-8px_rgba(27,67,50,0.75)] hover:bg-[#143326] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
             >
               {isSigningIn ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบด้วย Gmail'}
             </button>
@@ -128,7 +166,7 @@ export function Navbar({
               <button
                 type="button"
                 onClick={() => setMenuOpen((prev) => !prev)}
-                className="flex items-center gap-2.5 px-3 py-1.5 text-xs font-medium text-zinc-900 bg-white border border-stone-200 rounded-lg hover:border-stone-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="flex items-center gap-2.5 px-3 py-1.5 text-xs font-medium text-zinc-900 bg-white/80 border border-white/90 rounded-xl shadow-[0_4px_12px_-6px_rgba(15,23,20,0.18)] hover:bg-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {user.photoURL ? (
                   <img
@@ -146,7 +184,7 @@ export function Navbar({
               </button>
 
               {menuOpen && (
-                <div className="absolute right-0 mt-2 w-64 bg-white border border-stone-200 rounded-xl shadow-lg py-2 z-50">
+                <div className="absolute right-0 mt-2 w-64 ios-glass-panel rounded-2xl py-2 z-50">
                   <div className="px-4 py-2.5 border-b border-stone-100">
                     <p className="text-sm font-medium text-zinc-900 truncate">{displayName}</p>
                     <p className="text-xs text-zinc-500 truncate">{user.email}</p>
@@ -226,7 +264,7 @@ export function Navbar({
       </div>
 
       {mobileNavOpen && (
-        <div className="md:hidden border-t border-stone-200 bg-white px-6 py-3 flex flex-col gap-2">
+        <div className="pointer-events-auto md:hidden mt-2 max-w-[1200px] mx-auto rounded-2xl ios-glass-panel px-5 py-3 flex flex-col gap-1">
           <button
             type="button"
             onClick={() => {
@@ -279,6 +317,19 @@ export function Navbar({
               className="text-left py-2 text-sm font-medium text-[#1B4332]"
             >
               จัดการสิทธิ์ผู้ใช้
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenGoogleSheets();
+                setMobileNavOpen(false);
+              }}
+              className="inline-flex items-center gap-2 text-left py-2 text-sm font-medium text-[#0F9D58]"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>เชื่อมโยง Google Sheets</span>
             </button>
           )}
         </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Building2,
@@ -54,7 +54,9 @@ interface PropertyDetailModalProps {
   onSaveAdminProjectSecret?: (
     propertyId: string,
     adminNotes: string,
-    adminImageUrls: string[]
+    adminImageUrls: string[],
+    ownerContactName?: string,
+    ownerContactPhone?: string
   ) => Promise<void>;
   onUpdateLocation?: (propertyId: string, latitude: number, longitude: number) => Promise<void>;
   onEditProperty: (property: PropertyListing) => void;
@@ -101,11 +103,14 @@ export function PropertyDetailModal({
   const [updatingVisibility, setUpdatingVisibility] = useState(false);
   const [updatingDeedPublic, setUpdatingDeedPublic] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<'idle' | 'copied' | 'error'>('idle');
+  const shareTimerRef = useRef<number | null>(null);
   const [activeDeedIndex, setActiveDeedIndex] = useState<number | null>(null);
   const [privateDeedImages, setPrivateDeedImages] = useState<string[]>([]);
   const [adminSecret, setAdminSecret] = useState<PropertyAdminSecret | null>(null);
   const [loadingAdminSecret, setLoadingAdminSecret] = useState(false);
   const [editingAdminNotes, setEditingAdminNotes] = useState(false);
+  const [draftOwnerContactName, setDraftOwnerContactName] = useState('');
+  const [draftOwnerContactPhone, setDraftOwnerContactPhone] = useState('');
   const [draftAdminNotes, setDraftAdminNotes] = useState('');
   const [savingAdminSecret, setSavingAdminSecret] = useState(false);
   const [activeAdminImageIndex, setActiveAdminImageIndex] = useState<number | null>(null);
@@ -145,13 +150,27 @@ export function PropertyDetailModal({
     setFormError(null);
     setConfirmDelete(false);
     setShareFeedback('idle');
+    if (shareTimerRef.current !== null) {
+      window.clearTimeout(shareTimerRef.current);
+      shareTimerRef.current = null;
+    }
     setActiveDeedIndex(null);
     setPrivateDeedImages([]);
     setAdminSecret(null);
     setEditingAdminNotes(false);
+    setDraftOwnerContactName('');
+    setDraftOwnerContactPhone('');
     setDraftAdminNotes('');
     setActiveAdminImageIndex(null);
   }, [property?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!property || !canManageProperty || !loadPrivateDeedImages) {
@@ -181,6 +200,8 @@ export function PropertyDetailModal({
       .then((secret) => {
         if (!cancelled) {
           setAdminSecret(secret);
+          setDraftOwnerContactName(secret?.ownerContactName ?? '');
+          setDraftOwnerContactPhone(secret?.ownerContactPhone ?? '');
           setDraftAdminNotes(secret?.adminNotes ?? '');
         }
       })
@@ -315,9 +336,20 @@ export function PropertyDetailModal({
     setSavingAdminSecret(true);
     try {
       const existingImgs = adminSecret?.adminImageUrls ?? [];
-      await onSaveAdminProjectSecret(property.id, draftAdminNotes.trim(), existingImgs);
+      const cleanName = draftOwnerContactName.trim();
+      const cleanPhone = draftOwnerContactPhone.trim();
+      const cleanNotes = draftAdminNotes.trim();
+      await onSaveAdminProjectSecret(
+        property.id,
+        cleanNotes,
+        existingImgs,
+        cleanName,
+        cleanPhone
+      );
       setAdminSecret({
-        adminNotes: draftAdminNotes.trim(),
+        ownerContactName: cleanName,
+        ownerContactPhone: cleanPhone,
+        adminNotes: cleanNotes,
         adminImageUrls: existingImgs,
       });
       setEditingAdminNotes(false);
@@ -357,40 +389,37 @@ export function PropertyDetailModal({
     url.searchParams.set('property', property.id);
     const shareUrl = url.toString();
 
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({
-          title: property.title,
-          text: `${property.title} · ${formatTHB(property.price)} (${property.district}, ${property.province})`,
-          url: shareUrl,
-        });
-        return;
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          return;
-        }
-      }
-    }
-
     const copied = await copyUrlFallback(shareUrl);
     setShareFeedback(copied ? 'copied' : 'error');
-    window.setTimeout(() => {
+    if (shareTimerRef.current !== null) {
+      window.clearTimeout(shareTimerRef.current);
+    }
+    shareTimerRef.current = window.setTimeout(() => {
       setShareFeedback('idle');
-    }, 2500);
+      shareTimerRef.current = null;
+    }, 2800);
   }
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#0B272B]/32 backdrop-blur-[6px] flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className="bg-[#FAFAF8] border border-stone-200 rounded-2xl max-w-5xl w-full max-h-[90vh] overflow-y-auto shadow-2xl"
+        className="bg-gradient-to-br from-[#ECFBFA]/78 via-[#D8F3F3]/62 to-[#E5F8F6]/72 backdrop-blur-2xl backdrop-saturate-200 border border-white/75 rounded-3xl max-w-5xl w-full max-h-[90vh] overflow-y-auto shadow-[inset_0_1.5px_0_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(13,148,136,0.14),0_32px_80px_-24px_rgba(11,58,66,0.34)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Modal Header */}
-        <div className="sticky top-0 z-10 bg-[#FAFAF8]/95 backdrop-blur-sm border-b border-stone-200 px-6 py-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2 text-xs text-zinc-500 truncate">
+        <div className="sticky top-0 z-10 bg-gradient-to-b from-[#EEFBF9]/80 to-[#D9F3F2]/64 backdrop-blur-2xl backdrop-saturate-200 border-b border-white/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.94),0_6px_20px_-14px_rgba(13,74,82,0.18)] px-6 py-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 text-xs text-zinc-700 truncate">
+            {property.productCode && (
+              <>
+                <span className="font-mono font-semibold tabular-nums text-zinc-900 shrink-0">
+                  {property.productCode}
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
             <span>{PROPERTY_TYPE_LABELS[property.propertyType]}</span>
             <span aria-hidden="true">·</span>
             <span>
@@ -407,7 +436,7 @@ export function PropertyDetailModal({
               type="button"
               aria-label="แชร์ลิงก์ประกาศ"
               onClick={() => void handleShare()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-stone-200 rounded-lg text-zinc-700 hover:border-stone-300 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium ios-glass-subtle rounded-xl text-zinc-800 hover:bg-white/75 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               {shareFeedback === 'copied' ? (
                 <>
@@ -426,7 +455,7 @@ export function PropertyDetailModal({
             <button
               type="button"
               onClick={() => onToggleFavorite(property)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-stone-200 rounded-lg text-zinc-700 hover:border-stone-300 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium ios-glass-subtle rounded-xl text-zinc-800 hover:bg-white/75 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               <Heart className={`w-3.5 h-3.5 ${isFavorited ? 'fill-red-600 text-red-600' : ''}`} />
               <span>{isFavorited ? 'บันทึกแล้ว' : 'บันทึกรายการโปรด'}</span>
@@ -435,7 +464,7 @@ export function PropertyDetailModal({
               type="button"
               aria-label="ปิดหน้าต่าง"
               onClick={onClose}
-              className="p-2 text-zinc-500 hover:text-zinc-900 rounded-lg hover:bg-stone-200/60 cursor-pointer"
+              className="p-2 text-zinc-600 hover:text-zinc-900 rounded-xl hover:bg-white/60 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -443,7 +472,7 @@ export function PropertyDetailModal({
         </div>
 
         {/* Main Content Grid */}
-        <div className="p-6 lg:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div className="p-6 lg:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start bg-gradient-to-b from-white/12 via-teal-50/15 to-cyan-50/18">
           {/* Left Column: Image Carousel, Thumbnails, Specs & Description */}
           <div className="lg:col-span-7 space-y-6">
             <div className="space-y-3">
@@ -451,7 +480,7 @@ export function PropertyDetailModal({
               <div
                 onMouseEnter={() => setIsHoveringCarousel(true)}
                 onMouseLeave={() => setIsHoveringCarousel(false)}
-                className="relative aspect-[4/3] rounded-xl overflow-hidden bg-stone-200 border border-stone-200"
+                className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-teal-950/10 border border-white/75 shadow-[0_14px_34px_-18px_rgba(13,74,82,0.28)]"
               >
                 {gallery.length > 0 ? (
                   <motion.div
@@ -498,7 +527,7 @@ export function PropertyDetailModal({
                       onClick={() =>
                         setActiveImageIndex((prev) => (prev - 1 + gallery.length) % gallery.length)
                       }
-                      className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 border border-stone-200 flex items-center justify-center text-zinc-800 hover:bg-white shadow-sm cursor-pointer z-10"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/70 backdrop-blur-xl border border-white/80 flex items-center justify-center text-zinc-900 hover:bg-white/90 shadow-md transition-colors cursor-pointer z-10"
                     >
                       <ChevronLeft className="w-5 h-5" />
                     </button>
@@ -508,13 +537,13 @@ export function PropertyDetailModal({
                       onClick={() =>
                         setActiveImageIndex((prev) => (prev + 1) % gallery.length)
                       }
-                      className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 border border-stone-200 flex items-center justify-center text-zinc-800 hover:bg-white shadow-sm cursor-pointer z-10"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/70 backdrop-blur-xl border border-white/80 flex items-center justify-center text-zinc-900 hover:bg-white/90 shadow-md transition-colors cursor-pointer z-10"
                     >
                       <ChevronRight className="w-5 h-5" />
                     </button>
 
                     {/* Slide Dots Indicator */}
-                    <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-black/45 backdrop-blur-xs z-10">
+                    <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#0E2F34]/45 backdrop-blur-md border border-white/25 z-10">
                       {gallery.map((_, idx) => (
                         <button
                           key={`dot-${idx}`}
@@ -536,7 +565,7 @@ export function PropertyDetailModal({
                         type="button"
                         aria-label={isAutoSliding ? 'หยุดสไลด์อัตโนมัติ' : 'เล่นสไลด์อัตโนมัติ'}
                         onClick={() => setIsAutoSliding((prev) => !prev)}
-                        className="w-7 h-7 rounded-md bg-black/65 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer"
+                        className="w-7 h-7 rounded-lg bg-[#0E2F34]/50 hover:bg-[#0E2F34]/70 backdrop-blur-md border border-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
                         title={isAutoSliding ? 'หยุดสไลด์อัตโนมัติ' : 'เล่นสไลด์อัตโนมัติ'}
                       >
                         {isAutoSliding ? (
@@ -545,7 +574,7 @@ export function PropertyDetailModal({
                           <Play className="w-3.5 h-3.5" />
                         )}
                       </button>
-                      <div className="px-2.5 py-1 rounded-md bg-black/65 text-white text-xs font-medium tabular-nums">
+                      <div className="px-2.5 py-1 rounded-lg bg-[#0E2F34]/50 backdrop-blur-md border border-white/25 text-white text-xs font-medium tabular-nums">
                         {activeImageIndex + 1} / {gallery.length}
                       </div>
                     </div>
@@ -585,12 +614,12 @@ export function PropertyDetailModal({
                 {property.title}
               </h2>
               <p className="text-sm text-zinc-600">
-                {property.addressSummary} · ผู้ลงประกาศ: {property.sellerName}
+                {property.addressSummary ? `${property.addressSummary} · ` : ''}ผู้ลงประกาศ: {property.sellerName}
               </p>
             </div>
 
             {/* Key Specifications Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 py-4 border-y border-stone-200">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 p-4 ios-glass-subtle rounded-2xl">
               <div>
                 <p className="text-xs text-zinc-500">พื้นที่ใช้สอย</p>
                 <p className="mt-0.5 text-base font-semibold tabular-nums text-zinc-900">
@@ -637,7 +666,7 @@ export function PropertyDetailModal({
 
             {/* Strictly Single-Admin-Only Special Details */}
             {isAdmin && (
-              <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-5 space-y-3">
+              <div className="bg-amber-50/55 backdrop-blur-xl border border-amber-200/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] rounded-2xl p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-[#8C6D46]" />
@@ -648,12 +677,14 @@ export function PropertyDetailModal({
                   <div className="flex items-center gap-2">
                     <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#8C6D46]">
                       <Lock className="w-3 h-3" />
-                      <span>Admin ดูได้คนเดียว</span>
+                      <span>เฉพาะ Admin เท่านั้น</span>
                     </span>
                     {onSaveAdminProjectSecret && !editingAdminNotes && (
                       <button
                         type="button"
                         onClick={() => {
+                          setDraftOwnerContactName(adminSecret?.ownerContactName ?? '');
+                          setDraftOwnerContactPhone(adminSecret?.ownerContactPhone ?? '');
                           setDraftAdminNotes(adminSecret?.adminNotes ?? '');
                           setEditingAdminNotes(true);
                         }}
@@ -669,13 +700,43 @@ export function PropertyDetailModal({
                 {loadingAdminSecret ? (
                   <p className="text-xs text-zinc-500">กำลังโหลดข้อมูลสำหรับ Admin...</p>
                 ) : editingAdminNotes ? (
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                          ชื่อเจ้าของ หรือ ผู้แนะนำ *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={PROPERTY_LIMITS.ownerContactNameMax}
+                          value={draftOwnerContactName}
+                          onChange={(e) => setDraftOwnerContactName(e.target.value)}
+                          placeholder="เช่น คุณสมชาย ใจดี (เจ้าของ / ผู้แนะนำ)"
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-amber-300 rounded-lg focus:outline-none focus:border-[#8C6D46]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                          เบอร์โทรเจ้าของ หรือ ผู้แนะนำ *
+                        </label>
+                        <input
+                          type="tel"
+                          required
+                          maxLength={PROPERTY_LIMITS.ownerContactPhoneMax}
+                          value={draftOwnerContactPhone}
+                          onChange={(e) => setDraftOwnerContactPhone(e.target.value)}
+                          placeholder="เช่น 081-234-5678"
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-amber-300 rounded-lg tabular-nums focus:outline-none focus:border-[#8C6D46]"
+                        />
+                      </div>
+                    </div>
                     <textarea
                       rows={3}
                       maxLength={PROPERTY_LIMITS.adminNotesMax}
                       value={draftAdminNotes}
                       onChange={(e) => setDraftAdminNotes(e.target.value)}
-                      placeholder="ระบุข้อมูลพิเศษเฉพาะ Admin เช่น เลขที่โฉนด ชื่อเจ้าของเดิม เงื่อนไขลับ..."
+                      placeholder="ระบุข้อมูลพิเศษเฉพาะ Admin เช่น เลขที่โฉนด ราคาสุทธิ เงื่อนไขลับ..."
                       className="w-full px-3 py-2 text-sm bg-white border border-amber-300 rounded-lg focus:outline-none focus:border-[#8C6D46]"
                     />
                     <div className="flex items-center justify-end gap-2">
@@ -688,7 +749,11 @@ export function PropertyDetailModal({
                       </button>
                       <button
                         type="button"
-                        disabled={savingAdminSecret}
+                        disabled={
+                          savingAdminSecret ||
+                          draftOwnerContactName.trim().length < PROPERTY_LIMITS.ownerContactNameMin ||
+                          draftOwnerContactPhone.trim().length < PROPERTY_LIMITS.ownerContactPhoneMin
+                        }
                         onClick={() => void handleSaveInlineAdminNotes()}
                         className="px-3.5 py-1.5 text-xs font-medium bg-[#1B4332] text-white rounded-lg hover:bg-[#143326] cursor-pointer disabled:opacity-50"
                       >
@@ -696,14 +761,42 @@ export function PropertyDetailModal({
                       </button>
                     </div>
                   </div>
-                ) : adminSecret?.adminNotes ? (
-                  <p className="text-sm text-zinc-800 leading-relaxed whitespace-pre-line bg-white/80 border border-amber-200/70 rounded-lg p-3.5">
-                    {adminSecret.adminNotes}
-                  </p>
                 ) : (
-                  <p className="text-xs text-zinc-500">
-                    ยังไม่มีบันทึกข้อมูลพิเศษสำหรับ Admin (กดปุ่ม &ldquo;แก้ไข&rdquo; หรือแก้ไขประกาศเพื่อเพิ่มข้อมูลลับเฉพาะ Admin)
-                  </p>
+                  <div className="space-y-2.5">
+                    {(adminSecret?.ownerContactName || adminSecret?.ownerContactPhone) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white/80 border border-amber-200/70 rounded-lg p-3">
+                        <div>
+                          <p className="text-[11px] text-zinc-500">ชื่อเจ้าของ / ผู้แนะนำ</p>
+                          <p className="text-sm font-semibold text-zinc-900 mt-0.5">
+                            {adminSecret.ownerContactName || '—'}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-zinc-500">เบอร์โทรติดต่อ</p>
+                          {adminSecret.ownerContactPhone ? (
+                            <a
+                              href={`tel:${adminSecret.ownerContactPhone.replace(/\s+/g, '')}`}
+                              className="inline-block text-sm font-semibold text-[#1B4332] hover:underline tabular-nums mt-0.5"
+                            >
+                              {adminSecret.ownerContactPhone}
+                            </a>
+                          ) : (
+                            <p className="text-sm text-zinc-500 mt-0.5">—</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {adminSecret?.adminNotes ? (
+                      <p className="text-sm text-zinc-800 leading-relaxed whitespace-pre-line bg-white/80 border border-amber-200/70 rounded-lg p-3.5">
+                        {adminSecret.adminNotes}
+                      </p>
+                    ) : !adminSecret?.ownerContactName && !adminSecret?.ownerContactPhone ? (
+                      <p className="text-xs text-zinc-500">
+                        ยังไม่มีบันทึกข้อมูลพิเศษสำหรับ Admin (กดปุ่ม &ldquo;แก้ไข&rdquo; หรือแก้ไขประกาศเพื่อเพิ่มชื่อ-เบอร์โทรเจ้าของ/ผู้แนะนำ และข้อมูลลับ)
+                      </p>
+                    ) : null}
+                  </div>
                 )}
 
                 {adminSecret?.adminImageUrls && adminSecret.adminImageUrls.length > 0 && (
@@ -752,7 +845,7 @@ export function PropertyDetailModal({
 
             {/* Land Title Deed Gallery */}
             {deedGallery.length > 0 && (
-              <div className="bg-white border border-stone-200 rounded-xl p-5 space-y-3">
+              <div className="ios-glass-subtle rounded-2xl p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <FileText className="w-4 h-4 text-[#1B4332]" />
@@ -844,13 +937,13 @@ export function PropertyDetailModal({
 
             {/* Admin / Agent Management Controls */}
             {canManageProperty && (
-              <div className="bg-white border border-stone-200 rounded-xl p-5 space-y-4">
+              <div className="ios-glass-subtle rounded-2xl p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-semibold text-zinc-900">
                       {isAdmin ? 'จัดการประกาศ (ผู้ดูแลระบบ)' : 'จัดการประกาศของคุณ (Agent)'}
                     </p>
-                    <p className="text-xs text-zinc-500">
+                    <p className="text-xs text-zinc-600">
                       {property.status === 'sold' && !isAdmin
                         ? 'ประกาศที่ปิดการขายแล้วถูกล็อกสถานะ (เฉพาะ Admin สามารถปลดล็อกแก้ไขได้)'
                         : 'อัปเดตสถานะการขาย แก้ไขข้อมูล ปรับพิกัดแผนที่ หรือลบประกาศ'}
@@ -861,7 +954,7 @@ export function PropertyDetailModal({
                       <button
                         type="button"
                         onClick={() => onEditProperty(property)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-stone-100 hover:bg-stone-200 text-zinc-800 rounded-lg cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white/65 hover:bg-white/90 border border-white/75 text-zinc-800 rounded-xl shadow-xs transition-colors cursor-pointer"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                         <span>แก้ไขประกาศ</span>
@@ -901,19 +994,19 @@ export function PropertyDetailModal({
                 </div>
 
                 {canEditDetails && (
-                  <div className="space-y-3 pt-2 border-t border-stone-100">
+                  <div className="space-y-3 pt-3 border-t border-white/60">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-zinc-500 mr-1">เปลี่ยนสถานะ:</span>
+                      <span className="text-xs text-zinc-600 mr-1">เปลี่ยนสถานะ:</span>
                       {(['available', 'reserved', 'sold'] as PropertyStatus[]).map((st) => (
                         <button
                           key={st}
                           type="button"
                           disabled={updatingStatus || property.status === st}
                           onClick={() => void handleStatusChange(st)}
-                          className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                          className={`px-3 py-1 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
                             property.status === st
-                              ? 'bg-[#1B4332] text-white'
-                              : 'bg-stone-100 text-zinc-700 hover:bg-stone-200'
+                              ? 'bg-[#1B4332] text-white shadow-xs'
+                              : 'bg-white/60 border border-white/75 text-zinc-800 hover:bg-white/85'
                           }`}
                         >
                           {PROPERTY_STATUS_LABELS[st]}
@@ -922,7 +1015,7 @@ export function PropertyDetailModal({
                     </div>
 
                     {onUpdateVisibility && (
-                      <div className="flex items-center justify-between gap-4 bg-[#FAFAF8] border border-stone-200 rounded-lg px-3.5 py-2.5">
+                      <div className="flex items-center justify-between gap-4 bg-white/48 backdrop-blur-md border border-white/70 rounded-xl px-3.5 py-2.5">
                         <div className="flex items-start gap-2">
                           {property.visibility === 'public' ? (
                             <Eye className="w-4 h-4 text-[#1B4332] shrink-0 mt-0.5" />
@@ -968,14 +1061,14 @@ export function PropertyDetailModal({
           {/* Right Column: Contiguous Purchase & Viewing Module */}
           <div className="lg:col-span-5 space-y-6 lg:sticky lg:top-24">
             {/* Price Card */}
-            <div className="bg-white border border-stone-200 rounded-xl p-6">
+            <div className="ios-glass-panel rounded-2xl p-6">
               <div>
-                <p className="text-xs text-zinc-500">ราคาเสนอขาย</p>
+                <p className="text-xs text-zinc-600">ราคาเสนอขาย</p>
                 <p className="mt-1 text-3xl font-semibold tabular-nums text-zinc-900">
                   {formatTHB(property.price)}
                 </p>
                 {pricePerSqm > 0 && (
-                  <p className="mt-1 text-xs text-zinc-500 tabular-nums">
+                  <p className="mt-1 text-xs text-zinc-600 tabular-nums">
                     เฉลี่ย {formatTHB(pricePerSqm)} / ตร.ม.
                   </p>
                 )}
@@ -983,31 +1076,31 @@ export function PropertyDetailModal({
             </div>
 
             {/* Viewing Inquiry Form */}
-            <div className="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+            <div className="ios-glass-panel rounded-2xl p-6 space-y-4">
               <div>
                 <h3 className="text-base font-semibold text-zinc-900">
                   นัดหมายเข้าชม / ส่งคำถามถึงโครงการ
                 </h3>
-                <p className="text-xs text-zinc-500 mt-0.5">
+                <p className="text-xs text-zinc-600 mt-0.5">
                   ข้อมูลและคำถามของคุณจะถูกส่งถึงผู้ดูแลโครงการโดยตรงผ่านระบบที่ปลอดภัย
                 </p>
               </div>
 
               {!user ? (
-                <div className="bg-[#FAFAF8] border border-stone-200 rounded-lg p-4 space-y-3">
-                  <p className="text-xs text-zinc-600 leading-relaxed">
+                <div className="bg-white/48 backdrop-blur-md border border-white/75 rounded-xl p-4 space-y-3">
+                  <p className="text-xs text-zinc-700 leading-relaxed">
                     เข้าสู่ระบบด้วยบัญชี Google (Gmail) เพื่อยืนยันตัวตนและส่งคำถามหรือนัดชมโครงการนี้
                   </p>
                   <button
                     type="button"
                     onClick={() => void signInWithGoogle()}
-                    className="w-full py-2.5 px-4 bg-[#1B4332] text-white text-sm font-medium rounded-lg hover:bg-[#143326] transition-colors cursor-pointer"
+                    className="w-full py-2.5 px-4 bg-[#1B4332] text-white text-sm font-medium rounded-xl hover:bg-[#143326] shadow-sm transition-colors cursor-pointer"
                   >
                     เข้าสู่ระบบด้วย Gmail เพื่อส่งคำถาม / นัดชม
                   </button>
                 </div>
               ) : inquirySent ? (
-                <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-4 space-y-2">
+                <div className="bg-emerald-50/65 backdrop-blur-md border border-emerald-200/80 rounded-xl p-4 space-y-2">
                   <p className="text-sm font-semibold text-[#1B4332]">
                     ส่งคำถามและคำขอนัดชมโครงการสำเร็จ
                   </p>
@@ -1019,7 +1112,7 @@ export function PropertyDetailModal({
               ) : (
                 <form onSubmit={(e) => void handleInquirySubmit(e)} className="space-y-3">
                   <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                    <label className="block text-xs font-medium text-zinc-800 mb-1">
                       ชื่อผู้ติดต่อ
                     </label>
                     <input
@@ -1028,13 +1121,13 @@ export function PropertyDetailModal({
                       maxLength={INQUIRY_LIMITS.buyerNameMax}
                       value={buyerName}
                       onChange={(e) => setBuyerName(e.target.value)}
-                      className="w-full px-3 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg focus:outline-none focus:border-[#1B4332]"
+                      className="w-full px-3 py-2 text-sm bg-white/58 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 placeholder:text-zinc-500 focus:outline-none focus:bg-white/80 focus:border-[#1B4332]/70 transition-colors"
                     />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      <label className="block text-xs font-medium text-zinc-800 mb-1">
                         เบอร์โทรศัพท์
                       </label>
                       <input
@@ -1045,11 +1138,11 @@ export function PropertyDetailModal({
                         placeholder="08X-XXX-XXXX"
                         value={buyerPhone}
                         onChange={(e) => setBuyerPhone(e.target.value)}
-                        className="w-full px-3 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg focus:outline-none focus:border-[#1B4332]"
+                        className="w-full px-3 py-2 text-sm bg-white/58 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 placeholder:text-zinc-500 focus:outline-none focus:bg-white/80 focus:border-[#1B4332]/70 transition-colors"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      <label className="block text-xs font-medium text-zinc-800 mb-1">
                         วันที่สะดวกเข้าชม
                       </label>
                       <input
@@ -1057,13 +1150,13 @@ export function PropertyDetailModal({
                         required
                         value={preferredDate}
                         onChange={(e) => setPreferredDate(e.target.value)}
-                        className="w-full px-3 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg focus:outline-none focus:border-[#1B4332]"
+                        className="w-full px-3 py-2 text-sm bg-white/58 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 focus:outline-none focus:bg-white/80 focus:border-[#1B4332]/70 transition-colors"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                    <label className="block text-xs font-medium text-zinc-800 mb-1">
                       คำถามหรือข้อความเพิ่มเติม
                     </label>
                     <textarea
@@ -1073,12 +1166,12 @@ export function PropertyDetailModal({
                       value={message}
                       onChange={(e) => setMessage(e.target.value)}
                       placeholder="พิมพ์คำถามเกี่ยวกับโครงการ ค่าส่วนกลาง เงื่อนไข หรือเวลาที่สะดวกเข้าชม..."
-                      className="w-full px-3 py-2 text-sm bg-[#FAFAF8] border border-stone-200 rounded-lg focus:outline-none focus:border-[#1B4332]"
+                      className="w-full px-3 py-2 text-sm bg-white/58 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 placeholder:text-zinc-500 focus:outline-none focus:bg-white/80 focus:border-[#1B4332]/70 transition-colors"
                     />
                   </div>
 
                   {formError && (
-                    <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    <p className="text-xs text-red-700 bg-red-50/80 backdrop-blur-md border border-red-200/80 rounded-xl px-3 py-2">
                       {formError}
                     </p>
                   )}
@@ -1086,7 +1179,7 @@ export function PropertyDetailModal({
                   <button
                     type="submit"
                     disabled={submitting || property.status === 'sold'}
-                    className="w-full py-2.5 px-4 bg-[#1B4332] text-white text-sm font-medium rounded-lg hover:bg-[#143326] transition-colors cursor-pointer disabled:opacity-50"
+                    className="w-full py-2.5 px-4 bg-[#1B4332] text-white text-sm font-medium rounded-xl hover:bg-[#143326] shadow-sm transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {property.status === 'sold'
                       ? 'โครงการนี้ปิดการขายแล้ว'
@@ -1240,6 +1333,30 @@ export function PropertyDetailModal({
             </div>
           </div>
         )}
+
+      {shareFeedback !== 'idle' && (
+        <div
+          role="status"
+          aria-live="polite"
+          onClick={(e) => e.stopPropagation()}
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] ios-glass-panel rounded-2xl px-4 py-2.5 flex items-center gap-2.5 shadow-xl"
+        >
+          {shareFeedback === 'copied' ? (
+            <>
+              <span className="w-5 h-5 rounded-full bg-[#1B4332] text-white flex items-center justify-center shrink-0">
+                <Check className="w-3.5 h-3.5" />
+              </span>
+              <span className="text-xs font-medium text-zinc-900 whitespace-nowrap">
+                คัดลอกลิงก์โครงการไปยังคลิปบอร์ดแล้ว
+              </span>
+            </>
+          ) : (
+            <span className="text-xs font-medium text-red-700 whitespace-nowrap">
+              ไม่สามารถคัดลอกลิงก์ได้ กรุณาลองใหม่อีกครั้ง
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

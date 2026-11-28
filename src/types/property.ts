@@ -7,8 +7,9 @@ export type VisibilityType = 'public' | 'hidden';
 export type InquiryStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
 
 export type UserRole = 'admin' | 'agent' | 'customer' | 'member';
-export type AssignableRole = 'agent' | 'customer';
+export type AssignableRole = 'admin' | 'agent' | 'customer';
 export type EffectiveRole = 'admin' | 'agent' | 'customer';
+export const MAX_ADMIN_COUNT = 2;
 
 export const USER_ROLE_LABELS: Record<EffectiveRole, string> = {
   admin: 'ผู้ดูแลระบบ (Admin)',
@@ -48,6 +49,7 @@ export interface UserPrivate {
 
 export interface PropertyListing {
   id: string;
+  productCode?: string;
   ownerId: string;
   sellerName: string;
   title: string;
@@ -78,6 +80,8 @@ export interface PropertyListing {
 }
 
 export interface PropertyAdminSecret {
+  ownerContactName?: string;
+  ownerContactPhone?: string;
   adminNotes: string;
   adminImageUrls: string[];
   updatedAt?: Timestamp;
@@ -105,12 +109,25 @@ export interface ViewingInquiry {
   preferredDate: string;
   message: string;
   status: InquiryStatus;
+  confirmedByUid?: string;
+  confirmedByName?: string;
+  confirmedByRole?: string;
+  confirmedByPhone?: string;
+  confirmationNote?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
 
+export interface InquiryConfirmationInput {
+  confirmedByName: string;
+  confirmedByRole?: string;
+  confirmedByPhone?: string;
+  confirmationNote?: string;
+}
+
 export const PROPERTY_LIMITS = {
   idMax: 128,
+  productCodeMax: 32,
   sellerNameMin: 1,
   sellerNameMax: 80,
   titleMin: 3,
@@ -121,12 +138,16 @@ export const PROPERTY_LIMITS = {
   provinceMax: 80,
   districtMin: 2,
   districtMax: 80,
-  addressSummaryMin: 3,
+  addressSummaryMin: 0,
   addressSummaryMax: 200,
   imageUrlMin: 1,
   imageUrlMax: 200000,
   imageUrlsMaxCount: 15,
   deedImageUrlsMaxCount: 6,
+  ownerContactNameMin: 1,
+  ownerContactNameMax: 100,
+  ownerContactPhoneMin: 8,
+  ownerContactPhoneMax: 30,
   adminNotesMax: 4000,
   adminImageUrlsMaxCount: 6,
   highlightsMaxCount: 8,
@@ -147,6 +168,11 @@ export const INQUIRY_LIMITS = {
   preferredDateMax: 30,
   messageMin: 1,
   messageMax: 1000,
+  confirmedByNameMin: 1,
+  confirmedByNameMax: 80,
+  confirmedByRoleMax: 60,
+  confirmedByPhoneMax: 30,
+  confirmationNoteMax: 300,
 } as const;
 
 export const USER_LIMITS = {
@@ -247,4 +273,20 @@ export function formatThaiLandArea(totalSqw: number): string {
   if (wah > 0) parts.push(`${wah.toLocaleString('th-TH')} ตร.ว.`);
   return parts.length > 0 ? parts.join(' ') : '—';
 }
+
+export const PRODUCT_CODE_PREFIX = 'Po-';
+
+export function formatProductCode(sequence: number): string {
+  const safeNum = Math.max(1, Math.floor(Number.isFinite(sequence) ? sequence : 1));
+  return `${PRODUCT_CODE_PREFIX}${String(safeNum).padStart(2, '0')}`;
+}
+
+export function parseProductCodeNumber(code?: string | null): number {
+  if (!code) return 0;
+  const match = /^(?:Po|MP)-(\d+)$/.exec(code.trim());
+  if (!match) return 0;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
 

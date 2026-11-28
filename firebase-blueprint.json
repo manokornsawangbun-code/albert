@@ -92,6 +92,13 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Property document ID."
         },
+        "productCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^(Po|MP)-[0-9]{2,10}$",
+          "description": "Auto-incremented immutable product ID (e.g. Po-01, Po-02; never reused even after sale or deletion)."
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,
@@ -175,9 +182,9 @@
         },
         "addressSummary": {
           "type": "string",
-          "minLength": 3,
+          "minLength": 0,
           "maxLength": 200,
-          "description": "General road/neighborhood summary."
+          "description": "Optional house number / road summary."
         },
         "latitude": {
           "type": "number",
@@ -381,6 +388,37 @@
           "enum": ["pending", "confirmed", "completed", "cancelled"],
           "description": "Workflow status."
         },
+        "confirmedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the Agent or Admin account who confirmed the appointment."
+        },
+        "confirmedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Name of the Agent or Staff member confirming the appointment."
+        },
+        "confirmedByRole": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60,
+          "description": "Optional role or position of the confirming Agent or Staff member."
+        },
+        "confirmedByPhone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 30,
+          "description": "Optional contact phone number of the confirming Agent or Staff member."
+        },
+        "confirmationNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Optional confirmation note or meeting instructions."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -410,7 +448,7 @@
     },
     "AdminRecord": {
       "title": "AdminRecord",
-      "description": "Explicit admin allowlist record.",
+      "description": "Singleton co-admin appointment record (supports up to 2 Admins total: Primary + Co-Admin).",
       "type": "object",
       "properties": {
         "uid": {
@@ -418,10 +456,39 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Admin UID."
+          "description": "Appointed Co-Admin UID."
+        },
+        "assignedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Primary Admin UID who appointed this Co-Admin."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp."
         }
       },
-      "required": ["uid"]
+      "required": ["uid", "assignedBy", "updatedAt"]
+    },
+    "PropertyCodeCounter": {
+      "title": "PropertyCodeCounter",
+      "description": "Strictly monotonic counter for auto-running non-reusable property product codes.",
+      "type": "object",
+      "properties": {
+        "lastNumber": {
+          "type": "number",
+          "description": "Highest issued sequential product code number (strictly increasing, never decremented or deleted)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last increment server timestamp."
+        }
+      },
+      "required": ["lastNumber", "updatedAt"]
     },
     "PropertyPrivateDeed": {
       "title": "PropertyPrivateDeed",
@@ -445,6 +512,18 @@
       "description": "Strictly single-Admin-only special project details and confidential deed attachments.",
       "type": "object",
       "properties": {
+        "ownerContactName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Property owner or referrer name visible exclusively to the single Admin."
+        },
+        "ownerContactPhone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 30,
+          "description": "Property owner or referrer phone number visible exclusively to the single Admin."
+        },
         "adminNotes": {
           "type": "string",
           "minLength": 0,
@@ -493,9 +572,13 @@
       "schema": { "$ref": "#/entities/ViewingInquiry" },
       "description": "Buyer-to-seller viewing appointments and purchase inquiries."
     },
-    "/admins/{userId}": {
+    "/admins/{docId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Admin role lookup documents."
+      "description": "Singleton Co-Admin appointment slot (coAdmin) enforcing maximum of 2 Admins."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/PropertyCodeCounter" },
+      "description": "Monotonic sequence counter (propertyCode) ensuring product codes are never reused."
     }
   }
 }

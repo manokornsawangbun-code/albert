@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ShieldCheck, Search, UserCheck, Users } from 'lucide-react';
 import { BOOTSTRAPPED_ADMIN_EMAIL, useFirebase } from '../contexts/FirebaseContext';
 import {
+  MAX_ADMIN_COUNT,
   normalizeUserRole,
   USER_ROLE_LABELS,
   type AssignableRole,
@@ -22,7 +23,7 @@ export function AdminRolesView({
   onUpdateUserRole,
   onBackToCatalog,
 }: AdminRolesViewProps) {
-  const { user, isAdmin } = useFirebase();
+  const { user, isAdmin, isPrimaryAdmin, coAdminUid } = useFirebase();
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | EffectiveRole>('all');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
@@ -32,24 +33,34 @@ export function AdminRolesView({
   const normalizedUsers = useMemo(() => {
     return managedUsers
       .map((item) => {
-        const isPrimaryAdmin =
+        const isPrimaryAdminRow =
           item.email === BOOTSTRAPPED_ADMIN_EMAIL ||
-          (item.uid === user?.uid && isAdmin);
-        const effectiveRole = normalizeUserRole(item.role, isPrimaryAdmin);
+          (item.uid === user?.uid && isPrimaryAdmin);
+        const isCoAdminRow =
+          !isPrimaryAdminRow &&
+          (item.uid === coAdminUid || item.role === 'admin');
+        const effectiveRole = normalizeUserRole(
+          item.role,
+          isPrimaryAdminRow || isCoAdminRow
+        );
         return {
           ...item,
-          isPrimaryAdmin,
+          isPrimaryAdminRow,
+          isCoAdminRow,
           effectiveRole,
         };
       })
       .sort((a, b) => {
+        if (a.isPrimaryAdminRow !== b.isPrimaryAdminRow) {
+          return a.isPrimaryAdminRow ? -1 : 1;
+        }
         const order: Record<EffectiveRole, number> = { admin: 0, agent: 1, customer: 2 };
         if (order[a.effectiveRole] !== order[b.effectiveRole]) {
           return order[a.effectiveRole] - order[b.effectiveRole];
         }
         return (a.displayName || '').localeCompare(b.displayName || '', 'th');
       });
-  }, [managedUsers, user?.uid, isAdmin]);
+  }, [managedUsers, user?.uid, isPrimaryAdmin, coAdminUid]);
 
   const counts = useMemo(() => {
     let admin = 0;
@@ -62,6 +73,8 @@ export function AdminRolesView({
     }
     return { total: normalizedUsers.length, admin, agent, customer };
   }, [normalizedUsers]);
+
+  const adminLimitReached = counts.admin >= MAX_ADMIN_COUNT;
 
   const filteredUsers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -83,7 +96,7 @@ export function AdminRolesView({
             สงวนสิทธิ์เฉพาะผู้ดูแลระบบ (Admin)
           </h2>
           <p className="text-sm text-zinc-600 leading-relaxed">
-            การกำหนดสิทธิ์ระดับ Admin, Agent และลูกค้า สามารถดำเนินการได้โดยผู้ดูแลระบบหลักเพียงคนเดียวเท่านั้น
+            การกำหนดสิทธิ์ระดับ Admin, Agent และลูกค้า สามารถดำเนินการได้โดยผู้ดูแลระบบ (Admin) ที่ได้รับอนุญาตเท่านั้น
           </p>
           <button
             type="button"
@@ -101,7 +114,8 @@ export function AdminRolesView({
     target: (typeof normalizedUsers)[number],
     nextRole: AssignableRole
   ) {
-    if (target.isPrimaryAdmin || target.effectiveRole === nextRole) return;
+    if (target.isPrimaryAdminRow || target.effectiveRole === nextRole) return;
+    if ((nextRole === 'admin' || target.isCoAdminRow) && !isPrimaryAdmin) return;
     setActionError(null);
     setActionSuccess(null);
     setUpdatingUid(target.uid);
@@ -123,13 +137,15 @@ export function AdminRolesView({
     <section className="max-w-[1200px] mx-auto px-6 py-10 space-y-8">
       <div className="border-b border-stone-200 pb-5 space-y-1">
         <p className="text-xs font-medium text-[#8C6D46]">
-          ระบบสิทธิ์ 3 ระดับ · เฉพาะ Admin หลัก
+          ระบบสิทธิ์ 3 ระดับ · รองรับ Admin สูงสุด {MAX_ADMIN_COUNT} คน
         </p>
         <h2 className="text-2xl font-semibold text-zinc-900">
           จัดการสิทธิ์ผู้ใช้งาน (Admin / Agent / ลูกค้า)
         </h2>
         <p className="text-sm text-zinc-500">
-          กำหนดสิทธิ์ให้สมาชิกที่เข้าสู่ระบบด้วย Gmail เป็น Agent เพื่อลงประกาศขายและดูแลนัดชมโครงการของตนเอง
+          {isPrimaryAdmin
+            ? 'Admin หลักสามารถแต่งตั้ง Admin คนที่ 2 เพิ่มได้อีก 1 บัญชี และกำหนดสิทธิ์ Agent หรือลูกค้าให้สมาชิกที่เข้าสู่ระบบด้วย Gmail'
+            : 'คุณมีสิทธิ์ในฐานะ Admin คนที่ 2 สามารถกำหนดสิทธิ์ Agent / ลูกค้า จัดการประกาศ และดูข้อมูลพิเศษของทุกโครงการได้'}
         </p>
       </div>
 
@@ -137,12 +153,16 @@ export function AdminRolesView({
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         <div className="bg-white border border-stone-200 rounded-xl p-5 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#1B4332]">ระดับ 1 · Admin (คนเดียว)</span>
+            <span className="text-xs font-semibold text-[#1B4332]">
+              ระดับ 1 · Admin (สูงสุด {MAX_ADMIN_COUNT} คน)
+            </span>
             <ShieldCheck className="w-4 h-4 text-[#1B4332]" />
           </div>
-          <p className="text-xl font-semibold tabular-nums text-zinc-900">{counts.admin} บัญชี</p>
+          <p className="text-xl font-semibold tabular-nums text-zinc-900">
+            {counts.admin} / {MAX_ADMIN_COUNT} บัญชี
+          </p>
           <p className="text-xs text-zinc-600 leading-relaxed">
-            กำหนดสิทธิ์ Agent / ลูกค้า จัดการประกาศทุกโครงการ และดูคำถาม-นัดชมทั้งหมดในระบบ
+            Admin หลัก 1 คน และ Admin คนที่ 2 อีก 1 คน มีสิทธิ์เต็มในการจัดการทุกโครงการ ดูข้อมูลลับเจ้าของ และบริหารสิทธิ์ผู้ใช้
           </p>
         </div>
 
@@ -234,6 +254,11 @@ export function AdminRolesView({
         <div className="bg-white border border-stone-200 rounded-xl divide-y divide-stone-200 overflow-hidden">
           {filteredUsers.map((account) => {
             const busy = updatingUid === account.uid;
+            const disablePromoteAdmin =
+              busy ||
+              account.effectiveRole === 'admin' ||
+              (adminLimitReached && !account.isCoAdminRow);
+
             return (
               <div
                 key={account.uid}
@@ -266,7 +291,11 @@ export function AdminRolesView({
                             : 'bg-stone-100 text-zinc-700 border-stone-200'
                         }`}
                       >
-                        {USER_ROLE_LABELS[account.effectiveRole]}
+                        {account.isPrimaryAdminRow
+                          ? 'Admin หลัก'
+                          : account.isCoAdminRow
+                          ? 'Admin คนที่ 2'
+                          : USER_ROLE_LABELS[account.effectiveRole]}
                       </span>
                     </div>
                     <p className="text-xs text-zinc-500 truncate mt-0.5">
@@ -275,21 +304,48 @@ export function AdminRolesView({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {account.isPrimaryAdmin ? (
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  {account.isPrimaryAdminRow ? (
                     <span className="text-xs font-medium text-[#1B4332] px-3 py-1.5 bg-[#FAFAF8] border border-stone-200 rounded-lg">
                       Admin หลัก (สิทธิ์ถาวร)
                     </span>
+                  ) : account.isCoAdminRow && !isPrimaryAdmin ? (
+                    <span className="text-xs font-medium text-[#1B4332] px-3 py-1.5 bg-[#FAFAF8] border border-stone-200 rounded-lg">
+                      {account.uid === user?.uid ? 'Admin คนที่ 2 (บัญชีของคุณ)' : 'Admin คนที่ 2'}
+                    </span>
                   ) : (
                     <>
+                      {isPrimaryAdmin && (
+                        <button
+                          type="button"
+                          disabled={disablePromoteAdmin}
+                          title={
+                            adminLimitReached && !account.isCoAdminRow
+                              ? 'ครบจำนวน Admin 2 คนแล้ว กรุณาลดสิทธิ์ Admin คนที่ 2 ก่อนแต่งตั้งคนใหม่'
+                              : undefined
+                          }
+                          onClick={() => void handleRoleChange(account, 'admin')}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:cursor-default ${
+                            account.effectiveRole === 'admin'
+                              ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                              : adminLimitReached
+                              ? 'bg-stone-50 text-zinc-400 border-stone-200'
+                              : 'bg-white text-[#1B4332] border-emerald-300 hover:bg-emerald-50'
+                          } ${busy ? 'opacity-50' : ''}`}
+                        >
+                          {busy && account.effectiveRole !== 'admin'
+                            ? 'กำลังอัปเดต...'
+                            : 'สิทธิ์ Admin'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={busy || account.effectiveRole === 'agent'}
                         onClick={() => void handleRoleChange(account, 'agent')}
                         className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:cursor-default ${
                           account.effectiveRole === 'agent'
-                            ? 'bg-[#1B4332] text-white border-[#1B4332]'
-                            : 'bg-white text-zinc-800 border-stone-200 hover:border-[#1B4332] hover:text-[#1B4332]'
+                            ? 'bg-[#8C6D46] text-white border-[#8C6D46]'
+                            : 'bg-white text-zinc-800 border-stone-200 hover:border-[#8C6D46] hover:text-[#8C6D46]'
                         } ${busy ? 'opacity-50' : ''}`}
                       >
                         {busy && account.effectiveRole !== 'agent'

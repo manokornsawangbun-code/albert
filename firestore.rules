@@ -26,12 +26,19 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.token.email == 'manokornsawangbun@gmail.com';
     }
 
+    function isCoAdmin() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/coAdmin)
+        && get(/databases/$(database)/documents/admins/coAdmin).data.uid == request.auth.uid;
+    }
+
     function isAdmin() {
-      return isBootstrappedAdmin();
+      return isBootstrappedAdmin() || isCoAdmin();
     }
 
     function isAgent() {
       return isVerifiedUser()
+        && !isAdmin()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'agent';
     }
@@ -51,6 +58,23 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Validation Blueprints (matched to firebase-blueprint.json)
     // -------------------------------------------------------------------------
+    function isValidAdminSlot(data) {
+      return data.keys().hasAll(['uid', 'assignedBy', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'assignedBy', 'updatedAt'])
+        && data.uid is string && isValidId(data.uid)
+        && data.assignedBy is string && isValidId(data.assignedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPropertyCodeCounter(data) {
+      return data.keys().hasAll(['lastNumber', 'updatedAt'])
+        && data.keys().hasOnly(['lastNumber', 'updatedAt'])
+        && data.lastNumber is int
+        && data.lastNumber >= 1
+        && data.lastNumber <= 999999999
+        && data.updatedAt is timestamp;
+    }
+
     function isValidUserPublic(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt'])
@@ -81,7 +105,7 @@ service cloud.firestore {
           'featured', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'sellerName', 'title', 'description',
+          'id', 'productCode', 'ownerId', 'sellerName', 'title', 'description',
           'propertyType', 'listingType', 'status', 'visibility',
           'price', 'areaSqm', 'landSqw', 'bedrooms', 'bathrooms', 'parkingSpaces',
           'province', 'district', 'addressSummary', 'latitude', 'longitude',
@@ -89,6 +113,12 @@ service cloud.firestore {
           'featured', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == propertyId && isValidId(data.id)
+        && (!('productCode' in data) || (
+          data.productCode is string
+          && data.productCode.size() >= 4
+          && data.productCode.size() <= 32
+          && data.productCode.matches('^(Po|MP)-[0-9]{2,10}$')
+        ))
         && data.ownerId is string && isValidId(data.ownerId)
         && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
@@ -105,7 +135,7 @@ service cloud.firestore {
         && data.parkingSpaces is number && data.parkingSpaces >= 0 && data.parkingSpaces <= 50
         && data.province is string && data.province.size() >= 2 && data.province.size() <= 80
         && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
-        && data.addressSummary is string && data.addressSummary.size() >= 3 && data.addressSummary.size() <= 200
+        && data.addressSummary is string && data.addressSummary.size() >= 0 && data.addressSummary.size() <= 200
         && (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90))
         && (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180))
         && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 200000
@@ -149,7 +179,20 @@ service cloud.firestore {
 
     function isValidPropertyPrivateAdmin(data) {
       return data.keys().hasAll(['adminNotes', 'adminImageUrls', 'updatedAt'])
-        && data.keys().hasOnly(['adminNotes', 'adminImageUrls', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerContactName', 'ownerContactPhone',
+          'adminNotes', 'adminImageUrls', 'updatedAt'
+        ])
+        && (!('ownerContactName' in data) || (
+          data.ownerContactName is string
+          && data.ownerContactName.size() >= 0
+          && data.ownerContactName.size() <= 100
+        ))
+        && (!('ownerContactPhone' in data) || (
+          data.ownerContactPhone is string
+          && data.ownerContactPhone.size() >= 0
+          && data.ownerContactPhone.size() <= 30
+        ))
         && data.adminNotes is string
         && data.adminNotes.size() >= 0
         && data.adminNotes.size() <= 4000
@@ -190,7 +233,10 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'propertyId', 'propertyTitle', 'propertyOwnerId',
           'buyerId', 'buyerName', 'buyerEmail', 'buyerPhone',
-          'preferredDate', 'message', 'status', 'createdAt', 'updatedAt'
+          'preferredDate', 'message', 'status',
+          'confirmedByUid', 'confirmedByName', 'confirmedByRole',
+          'confirmedByPhone', 'confirmationNote',
+          'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == inquiryId && isValidId(data.id)
         && data.propertyId is string && isValidId(data.propertyId)
@@ -203,6 +249,11 @@ service cloud.firestore {
         && data.preferredDate is string && data.preferredDate.size() >= 4 && data.preferredDate.size() <= 30
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
         && data.status is string && data.status in ['pending', 'confirmed', 'completed', 'cancelled']
+        && (!('confirmedByUid' in data) || (data.confirmedByUid is string && isValidId(data.confirmedByUid)))
+        && (!('confirmedByName' in data) || (data.confirmedByName is string && data.confirmedByName.size() >= 1 && data.confirmedByName.size() <= 80))
+        && (!('confirmedByRole' in data) || (data.confirmedByRole is string && data.confirmedByRole.size() >= 0 && data.confirmedByRole.size() <= 60))
+        && (!('confirmedByPhone' in data) || (data.confirmedByPhone is string && data.confirmedByPhone.size() >= 0 && data.confirmedByPhone.size() <= 30))
+        && (!('confirmationNote' in data) || (data.confirmationNote is string && data.confirmationNote.size() >= 0 && data.confirmationNote.size() <= 300))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -210,15 +261,60 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
-    match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isBootstrappedAdmin();
-      allow write: if false;
+    match /admins/{docId} {
+      allow get: if isVerifiedUser()
+        && isValidId(docId)
+        && (
+          isBootstrappedAdmin() ||
+          (docId == 'coAdmin' && (resource == null || existing().uid == request.auth.uid))
+        );
+      allow list: if isAdmin();
+      allow create: if isBootstrappedAdmin()
+        && isValidId(docId)
+        && docId == 'coAdmin'
+        && isValidAdminSlot(incoming())
+        && incoming().assignedBy == request.auth.uid
+        && incoming().uid != request.auth.uid
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(incoming().uid))
+        && getAfter(/databases/$(database)/documents/users/$(incoming().uid)).data.role == 'admin';
+      allow update: if isBootstrappedAdmin()
+        && isValidId(docId)
+        && docId == 'coAdmin'
+        && isValidAdminSlot(incoming())
+        && incoming().assignedBy == request.auth.uid
+        && incoming().uid != request.auth.uid
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(incoming().uid))
+        && getAfter(/databases/$(database)/documents/users/$(incoming().uid)).data.role == 'admin';
+      allow delete: if isBootstrappedAdmin()
+        && isValidId(docId)
+        && docId == 'coAdmin';
+    }
+
+    match /counters/{counterId} {
+      allow get: if isVerifiedUser()
+        && isValidId(counterId)
+        && counterId == 'propertyCode'
+        && (isAdmin() || isAgent());
+      allow list: if false;
+      allow create: if (isAdmin() || isAgent())
+        && isValidId(counterId)
+        && counterId == 'propertyCode'
+        && isValidPropertyCodeCounter(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if (isAdmin() || isAgent())
+        && isValidId(counterId)
+        && counterId == 'propertyCode'
+        && isValidPropertyCodeCounter(incoming())
+        && incoming().lastNumber == existing().lastNumber + 1
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
 
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isBootstrappedAdmin());
-      allow list: if isBootstrappedAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
       allow create: if isVerifiedUser()
         && isValidId(userId)
         && isOwner(userId)
@@ -235,6 +331,25 @@ service cloud.firestore {
         && (
           (
             isBootstrappedAdmin()
+            && incoming().role in ['customer', 'agent', 'admin']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+            && (
+              incoming().role != 'admin' ||
+              (
+                existsAfter(/databases/$(database)/documents/admins/coAdmin)
+                && getAfter(/databases/$(database)/documents/admins/coAdmin).data.uid == userId
+              )
+            )
+            && (
+              existing().role != 'admin' ||
+              incoming().role == 'admin' ||
+              !existsAfter(/databases/$(database)/documents/admins/coAdmin) ||
+              getAfter(/databases/$(database)/documents/admins/coAdmin).data.uid != userId
+            )
+          ) ||
+          (
+            isCoAdmin()
+            && existing().role != 'admin'
             && incoming().role in ['customer', 'agent']
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
           ) ||
@@ -248,7 +363,7 @@ service cloud.firestore {
 
       match /private/{docId} {
         allow get: if isValidId(userId) && isValidId(docId) && docId == 'info' && (isOwner(userId) || isAdmin());
-        allow list: if isOwner(userId) || isBootstrappedAdmin();
+        allow list: if isOwner(userId) || isAdmin();
         allow create: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(docId)
@@ -286,36 +401,39 @@ service cloud.firestore {
     match /properties/{propertyId} {
       allow get: if isValidId(propertyId) && (
         existing().visibility == 'public' ||
-        isBootstrappedAdmin() ||
+        isAdmin() ||
         (isAgent() && existing().ownerId == request.auth.uid)
       );
       allow list: if existing().visibility == 'public' ||
-        isBootstrappedAdmin() ||
+        isAdmin() ||
         (isVerifiedUser() && existing().ownerId == request.auth.uid);
-      allow create: if (isBootstrappedAdmin() || isAgent())
+      allow create: if (isAdmin() || isAgent())
         && isValidId(propertyId)
         && isValidProperty(incoming(), propertyId)
+        && ('productCode' in incoming())
         && ('imageUrls' in incoming())
         && incoming().ownerId == request.auth.uid
-        && (isBootstrappedAdmin() || incoming().featured == false)
+        && (isAdmin() || incoming().featured == false)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/counters/propertyCode);
       allow update: if isVerifiedUser()
         && isValidId(propertyId)
         && isValidProperty(incoming(), propertyId)
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
+        && (!('productCode' in existing()) || incoming().productCode == existing().productCode)
         && incoming().updatedAt == request.time
         && (
-          isBootstrappedAdmin() ||
+          isAdmin() ||
           (
             isAgent()
             && existing().ownerId == request.auth.uid
             && existing().status != 'sold'
             && incoming().featured == existing().featured
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'sellerName', 'title', 'description', 'propertyType', 'listingType',
+              'productCode', 'sellerName', 'title', 'description', 'propertyType', 'listingType',
               'status', 'visibility', 'price', 'areaSqm', 'landSqw',
               'bedrooms', 'bathrooms', 'parkingSpaces', 'province', 'district',
               'addressSummary', 'latitude', 'longitude', 'imageUrl', 'imageUrls',
@@ -324,20 +442,20 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(propertyId) && (
-        isBootstrappedAdmin() ||
+        isAdmin() ||
         (isAgent() && existing().ownerId == request.auth.uid)
       );
 
       match /private/{docId} {
         allow get: if isValidId(propertyId) && isValidId(docId) && docId == 'deed' && (
-          isBootstrappedAdmin() ||
+          isAdmin() ||
           (
             isAgent()
             && exists(/databases/$(database)/documents/properties/$(propertyId))
             && get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
           )
         );
-        allow list: if isBootstrappedAdmin();
+        allow list: if isAdmin();
         allow create: if isVerifiedUser()
           && isValidId(propertyId)
           && isValidId(docId)
@@ -346,7 +464,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && existsAfter(/databases/$(database)/documents/properties/$(propertyId))
           && (
-            isBootstrappedAdmin() ||
+            isAdmin() ||
             (
               isAgent()
               && getAfter(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
@@ -361,7 +479,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['deedImageUrls', 'updatedAt'])
           && exists(/databases/$(database)/documents/properties/$(propertyId))
           && (
-            isBootstrappedAdmin() ||
+            isAdmin() ||
             (
               isAgent()
               && get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
@@ -373,7 +491,7 @@ service cloud.firestore {
           && isValidId(docId)
           && docId == 'deed'
           && (
-            isBootstrappedAdmin() ||
+            isAdmin() ||
             (
               isAgent()
               && exists(/databases/$(database)/documents/properties/$(propertyId))
@@ -383,27 +501,30 @@ service cloud.firestore {
       }
 
       match /admin/{docId} {
-        allow get: if isBootstrappedAdmin()
+        allow get: if isAdmin()
           && isValidId(propertyId)
           && isValidId(docId)
           && docId == 'secret';
-        allow list: if isBootstrappedAdmin();
-        allow create: if isBootstrappedAdmin()
+        allow list: if isAdmin();
+        allow create: if isAdmin()
           && isValidId(propertyId)
           && isValidId(docId)
           && docId == 'secret'
           && isValidPropertyPrivateAdmin(incoming())
           && incoming().updatedAt == request.time
           && existsAfter(/databases/$(database)/documents/properties/$(propertyId));
-        allow update: if isBootstrappedAdmin()
+        allow update: if isAdmin()
           && isValidId(propertyId)
           && isValidId(docId)
           && docId == 'secret'
           && isValidPropertyPrivateAdmin(incoming())
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['adminNotes', 'adminImageUrls', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'ownerContactName', 'ownerContactPhone',
+            'adminNotes', 'adminImageUrls', 'updatedAt'
+          ])
           && exists(/databases/$(database)/documents/properties/$(propertyId));
-        allow delete: if isBootstrappedAdmin()
+        allow delete: if isAdmin()
           && isValidId(propertyId)
           && isValidId(docId)
           && docId == 'secret';
@@ -414,18 +535,25 @@ service cloud.firestore {
       allow get: if isValidId(inquiryId) && isSignedIn() && (
         existing().buyerId == request.auth.uid ||
         existing().propertyOwnerId == request.auth.uid ||
-        isAdmin()
+        isAdmin() ||
+        isAgent()
       );
       allow list: if isSignedIn() && (
         existing().buyerId == request.auth.uid ||
         existing().propertyOwnerId == request.auth.uid ||
-        isBootstrappedAdmin()
+        isAdmin() ||
+        isAgent()
       );
       allow create: if isVerifiedUser()
         && isValidId(inquiryId)
         && isValidInquiry(incoming(), inquiryId)
         && incoming().buyerId == request.auth.uid
         && incoming().status == 'pending'
+        && !('confirmedByUid' in incoming())
+        && !('confirmedByName' in incoming())
+        && !('confirmedByRole' in incoming())
+        && !('confirmedByPhone' in incoming())
+        && !('confirmationNote' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/properties/$(incoming().propertyId))
@@ -451,14 +579,39 @@ service cloud.firestore {
               ) ||
               (
                 isAgent()
-                && existing().propertyOwnerId == request.auth.uid
-                && incoming().status in ['confirmed', 'completed', 'cancelled']
+                && existing().status == 'pending'
+                && incoming().status == 'confirmed'
+                && ('confirmedByUid' in incoming())
+                && incoming().confirmedByUid == request.auth.uid
+                && ('confirmedByName' in incoming())
+                && incoming().confirmedByName.size() >= 1
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'confirmedByUid', 'confirmedByName',
+                  'confirmedByRole', 'confirmedByPhone', 'confirmationNote', 'updatedAt'
+                ])
+              ) ||
+              (
+                isAgent()
+                && existing().status == 'confirmed'
+                && incoming().status == 'confirmed'
+                && ('confirmedByUid' in incoming())
+                && incoming().confirmedByUid == request.auth.uid
+                && ('confirmedByName' in incoming())
+                && incoming().confirmedByName.size() >= 1
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'confirmedByUid', 'confirmedByName',
+                  'confirmedByRole', 'confirmedByPhone', 'confirmationNote', 'updatedAt'
+                ])
+              ) ||
+              (
+                isAgent()
+                && incoming().status in ['completed', 'cancelled']
                 && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
               )
             )
           )
         );
-      allow delete: if isBootstrappedAdmin() && isValidId(inquiryId);
+      allow delete: if isAdmin() && isValidId(inquiryId);
     }
   }
 }

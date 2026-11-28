@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Building2, EyeOff, Heart } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
+import { Building2, ChevronLeft, ChevronRight, EyeOff, Heart } from 'lucide-react';
 import {
   formatTHB,
   getPropertyGallery,
@@ -21,25 +22,77 @@ export function PropertyCard({
   onSelect,
   onToggleFavorite,
 }: PropertyCardProps) {
-  const [imgError, setImgError] = useState(false);
-  const gallery = getPropertyGallery(property);
-  const coverUrl = gallery[0] || '';
+  const gallery = useMemo(() => getPropertyGallery(property), [property]);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [erroredIndices, setErroredIndices] = useState<Record<number, boolean>>({});
+  const [isHovering, setIsHovering] = useState(false);
+
+  const slideCount = gallery.length;
+  const safeIndex = slideCount > 0 ? activeIndex % slideCount : 0;
+
+  // Slightly stagger auto-slide intervals per card so the grid feels organic
+  const intervalMs = useMemo(() => {
+    let hash = 0;
+    for (let i = 0; i < property.id.length; i++) {
+      hash = (hash * 31 + property.id.charCodeAt(i)) % 997;
+    }
+    return 3600 + (hash % 5) * 350;
+  }, [property.id]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+    setErroredIndices({});
+  }, [property.id, slideCount]);
+
+  useEffect(() => {
+    if (slideCount <= 1 || isHovering) return;
+    const timer = window.setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % slideCount);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [slideCount, isHovering, intervalMs]);
 
   return (
     <article
       onClick={() => onSelect(property)}
-      className="group bg-white border border-stone-200 rounded-xl overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md cursor-pointer flex flex-col"
+      onMouseEnter={() => setIsHovering(true)}
+      onMouseLeave={() => setIsHovering(false)}
+      className="group ios-glass-panel rounded-2xl overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg cursor-pointer flex flex-col"
     >
-      {/* 4:3 Property Visual */}
+      {/* 4:3 Auto-Looping Property Image Slideshow */}
       <div className="relative aspect-[4/3] bg-stone-100 overflow-hidden">
-        {!imgError && coverUrl ? (
-          <img
-            src={coverUrl}
-            alt={property.title}
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-          />
+        {slideCount > 0 ? (
+          <motion.div
+            className="flex h-full w-full"
+            animate={{ x: `-${safeIndex * 100}%` }}
+            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {gallery.map((url, idx) => (
+              <div
+                key={`card-slide-${property.id}-${idx}`}
+                className="w-full h-full shrink-0"
+              >
+                {!erroredIndices[idx] && url ? (
+                  <img
+                    src={url}
+                    alt={`${property.title} — ภาพที่ ${idx + 1}`}
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setErroredIndices((prev) => ({ ...prev, [idx]: true }))
+                    }
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-stone-100 to-stone-200 text-stone-500 p-6 text-center">
+                    <Building2 className="w-8 h-8 mb-2 stroke-[1.5]" />
+                    <span className="text-xs font-medium line-clamp-1">
+                      {property.title}
+                    </span>
+                  </div>
+                )}
+              </div>
+            ))}
+          </motion.div>
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-stone-100 to-stone-200 text-stone-500 p-6 text-center">
             <Building2 className="w-8 h-8 mb-2 stroke-[1.5]" />
@@ -48,7 +101,7 @@ export function PropertyCard({
         )}
 
         {property.visibility === 'hidden' && (
-          <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900/85 text-white text-[11px] font-medium">
+          <span className="absolute top-3 left-3 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900/85 text-white text-[11px] font-medium">
             <EyeOff className="w-3 h-3" />
             <span>ซ่อนจากคนทั่วไป</span>
           </span>
@@ -61,12 +114,63 @@ export function PropertyCard({
             e.stopPropagation();
             onToggleFavorite(property);
           }}
-          className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/95 border border-stone-200 flex items-center justify-center text-zinc-700 hover:text-red-600 transition-colors cursor-pointer"
+          className="absolute top-3 right-3 z-10 w-9 h-9 rounded-full bg-white/85 backdrop-blur-md border border-white/80 flex items-center justify-center text-zinc-700 hover:text-red-600 transition-colors cursor-pointer"
         >
           <Heart
             className={`w-4 h-4 ${isFavorited ? 'fill-red-600 text-red-600' : ''}`}
           />
         </button>
+
+        {slideCount > 1 && (
+          <>
+            <button
+              type="button"
+              aria-label="ภาพก่อนหน้า"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveIndex((prev) => (prev - 1 + slideCount) % slideCount);
+              }}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 z-10 w-7 h-7 rounded-full bg-black/35 hover:bg-black/60 backdrop-blur-md border border-white/25 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="ภาพถัดไป"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveIndex((prev) => (prev + 1) % slideCount);
+              }}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 w-7 h-7 rounded-full bg-black/35 hover:bg-black/60 backdrop-blur-md border border-white/25 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute bottom-2.5 inset-x-3 z-10 flex items-center justify-between gap-2 pointer-events-none"
+            >
+              <div className="pointer-events-auto flex items-center gap-1 px-2 py-1 rounded-full bg-black/35 backdrop-blur-md border border-white/15">
+                {gallery.map((_, idx) => (
+                  <button
+                    key={`card-dot-${property.id}-${idx}`}
+                    type="button"
+                    aria-label={`ไปยังภาพที่ ${idx + 1}`}
+                    onClick={() => setActiveIndex(idx)}
+                    className={`h-1 rounded-full transition-all cursor-pointer ${
+                      idx === safeIndex
+                        ? 'w-4 bg-white'
+                        : 'w-1.5 bg-white/50 hover:bg-white/80'
+                    }`}
+                  />
+                ))}
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-black/35 backdrop-blur-md border border-white/15 text-[10px] font-medium tabular-nums text-white/95">
+                {safeIndex + 1}/{slideCount}
+              </span>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Unboxed Editorial Card Body */}
@@ -74,6 +178,14 @@ export function PropertyCard({
         <div className="space-y-1.5">
           {/* Unboxed Metadata Line with · separators (Zero Pill Discipline) */}
           <div className="flex items-center gap-1.5 text-xs text-zinc-500 truncate">
+            {property.productCode && (
+              <>
+                <span className="font-mono font-medium tabular-nums text-zinc-700 shrink-0">
+                  {property.productCode}
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
             <span>{PROPERTY_TYPE_LABELS[property.propertyType]}</span>
             <span aria-hidden="true">·</span>
             <span className="truncate">
@@ -106,7 +218,7 @@ export function PropertyCard({
           </h3>
         </div>
 
-        <div className="pt-3 border-t border-stone-100 flex items-baseline justify-between gap-4">
+        <div className="pt-3 border-t border-white/60 flex items-baseline justify-between gap-4">
           <p className="text-lg font-semibold tabular-nums text-zinc-900">
             {formatTHB(property.price)}
           </p>

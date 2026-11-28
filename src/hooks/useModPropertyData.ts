@@ -8,6 +8,7 @@ import {
   getDocs,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -18,15 +19,18 @@ import { useFirebase } from '../contexts/FirebaseContext';
 import { STARTER_PROPERTIES } from '../data/starterProperties';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  formatProductCode,
   generateSafeId,
   getPropertyGallery,
   INQUIRY_LIMITS,
+  parseProductCodeNumber,
   PROPERTY_LIMITS,
   sanitizeText,
   USER_LIMITS,
   VALID_ID_REGEX,
   type AssignableRole,
   type FavoriteItem,
+  type InquiryConfirmationInput,
   type InquiryStatus,
   type ListingType,
   type ManagedUserRecord,
@@ -61,6 +65,8 @@ export interface PropertyFormInput {
   imageUrls: string[];
   deedImageUrls?: string[];
   deedPublic?: boolean;
+  ownerContactName?: string;
+  ownerContactPhone?: string;
   adminNotes?: string;
   adminImageUrls?: string[];
   highlights: string[];
@@ -76,7 +82,16 @@ export interface InquiryFormInput {
 }
 
 export function useModPropertyData() {
-  const { user, userPublic, authReady, isAdmin, isAgent, canManageListings } = useFirebase();
+  const {
+    user,
+    userPublic,
+    authReady,
+    isAdmin,
+    isPrimaryAdmin,
+    coAdminUid,
+    isAgent,
+    canManageListings,
+  } = useFirebase();
   const [publicProperties, setPublicProperties] = useState<PropertyListing[]>([]);
   const [ownedProperties, setOwnedProperties] = useState<PropertyListing[]>([]);
   const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
@@ -86,6 +101,7 @@ export function useModPropertyData() {
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [loadingProperties, setLoadingProperties] = useState(true);
   const [isSeeding, setIsSeeding] = useState(false);
+  const [lastProductCodeNumber, setLastProductCodeNumber] = useState(0);
   const autoSeededRef = useRef(false);
 
   // Merge public and owned properties cleanly (deduplicated by id, sorted newest first)
@@ -99,6 +115,14 @@ export function useModPropertyData() {
       return bSec - aSec;
     });
   })();
+
+  const maxExistingCodeNumber = properties.reduce((max, item) => {
+    const num = parseProductCodeNumber(item.productCode);
+    return num > max ? num : max;
+  }, 0);
+  const nextProductCode = formatProductCode(
+    Math.max(lastProductCodeNumber, maxExistingCodeNumber) + 1
+  );
 
   // Initial public catalog fetch via getDocs (safe before auth; no unauthenticated onSnapshot)
   const refreshPublicProperties = useCallback(async () => {
@@ -130,37 +154,64 @@ export function useModPropertyData() {
         userPublic?.displayName || user.displayName || 'Mod-Property Curated',
         PROPERTY_LIMITS.sellerNameMax
       );
+      const counterRef = doc(db, 'counters', 'propertyCode');
       for (const template of STARTER_PROPERTIES) {
         const ref = doc(db, 'properties', template.id);
-        await setDoc(ref, {
-          id: template.id,
-          ownerId: user.uid,
-          sellerName,
-          title: sanitizeText(template.title, PROPERTY_LIMITS.titleMax),
-          description: sanitizeText(template.description, PROPERTY_LIMITS.descriptionMax),
-          propertyType: template.propertyType,
-          listingType: template.listingType,
-          status: template.status,
-          visibility: template.visibility,
-          price: template.price,
-          areaSqm: template.areaSqm,
-          landSqw: template.landSqw,
-          bedrooms: template.bedrooms,
-          bathrooms: template.bathrooms,
-          parkingSpaces: template.parkingSpaces,
-          province: sanitizeText(template.province, PROPERTY_LIMITS.provinceMax),
-          district: sanitizeText(template.district, PROPERTY_LIMITS.districtMax),
-          addressSummary: sanitizeText(template.addressSummary, PROPERTY_LIMITS.addressSummaryMax),
-          imageUrl: sanitizeText(template.imageUrl, PROPERTY_LIMITS.imageUrlMax),
-          imageUrls: template.imageUrls
-            .slice(0, PROPERTY_LIMITS.imageUrlsMaxCount)
-            .map((u) => sanitizeText(u, PROPERTY_LIMITS.imageUrlMax)),
-          highlights: template.highlights
-            .slice(0, PROPERTY_LIMITS.highlightsMaxCount)
-            .map((h) => sanitizeText(h, PROPERTY_LIMITS.highlightItemMax)),
-          featured: isAdmin ? template.featured : false,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+        await runTransaction(db, async (tx) => {
+          const existingProp = await tx.get(ref);
+          if (existingProp.exists()) return;
+
+          const counterSnap = await tx.get(counterRef);
+          const currentLast =
+            counterSnap.exists() && typeof counterSnap.data().lastNumber === 'number'
+              ? counterSnap.data().lastNumber
+              : 0;
+          const nextNum = currentLast + 1;
+          const allocatedCode = formatProductCode(nextNum);
+
+          if (counterSnap.exists()) {
+            tx.update(counterRef, {
+              lastNumber: nextNum,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            tx.set(counterRef, {
+              lastNumber: nextNum,
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          tx.set(ref, {
+            id: template.id,
+            productCode: allocatedCode,
+            ownerId: user.uid,
+            sellerName,
+            title: sanitizeText(template.title, PROPERTY_LIMITS.titleMax),
+            description: sanitizeText(template.description, PROPERTY_LIMITS.descriptionMax),
+            propertyType: template.propertyType,
+            listingType: template.listingType,
+            status: template.status,
+            visibility: template.visibility,
+            price: template.price,
+            areaSqm: template.areaSqm,
+            landSqw: template.landSqw,
+            bedrooms: template.bedrooms,
+            bathrooms: template.bathrooms,
+            parkingSpaces: template.parkingSpaces,
+            province: sanitizeText(template.province, PROPERTY_LIMITS.provinceMax),
+            district: sanitizeText(template.district, PROPERTY_LIMITS.districtMax),
+            addressSummary: sanitizeText(template.addressSummary, PROPERTY_LIMITS.addressSummaryMax),
+            imageUrl: sanitizeText(template.imageUrl, PROPERTY_LIMITS.imageUrlMax),
+            imageUrls: template.imageUrls
+              .slice(0, PROPERTY_LIMITS.imageUrlsMaxCount)
+              .map((u) => sanitizeText(u, PROPERTY_LIMITS.imageUrlMax)),
+            highlights: template.highlights
+              .slice(0, PROPERTY_LIMITS.highlightsMaxCount)
+              .map((h) => sanitizeText(h, PROPERTY_LIMITS.highlightItemMax)),
+            featured: isAdmin ? template.featured : false,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
         });
       }
       await refreshPublicProperties();
@@ -180,6 +231,7 @@ export function useModPropertyData() {
       setSellerInquiries([]);
       setManagedUsers([]);
       setLoadingUsers(false);
+      setLastProductCodeNumber(0);
       return;
     }
 
@@ -243,29 +295,23 @@ export function useModPropertyData() {
     const unsubBuyerInq = onSnapshot(
       buyerInqQuery,
       (snap) => {
-        setBuyerInquiries(snap.docs.map((d) => d.data() as ViewingInquiry));
+        const list = snap.docs
+          .map((d) => d.data() as ViewingInquiry)
+          .sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
+        setBuyerInquiries(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'inquiries')
     );
 
     let unsubSellerInq: () => void = () => {};
-    if (isAdmin) {
+    if (isAdmin || isAgent) {
       unsubSellerInq = onSnapshot(
         collection(db, 'inquiries'),
         (snap) => {
-          setSellerInquiries(snap.docs.map((d) => d.data() as ViewingInquiry));
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'inquiries')
-      );
-    } else if (isAgent) {
-      const sellerInqQuery = query(
-        collection(db, 'inquiries'),
-        where('propertyOwnerId', '==', user.uid)
-      );
-      unsubSellerInq = onSnapshot(
-        sellerInqQuery,
-        (snap) => {
-          setSellerInquiries(snap.docs.map((d) => d.data() as ViewingInquiry));
+          const list = snap.docs
+            .map((d) => d.data() as ViewingInquiry)
+            .sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
+          setSellerInquiries(list);
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'inquiries')
       );
@@ -306,6 +352,30 @@ export function useModPropertyData() {
       setLoadingUsers(false);
     }
 
+    let unsubCounter: () => void = () => {};
+    if (user.emailVerified && canManageListings) {
+      unsubCounter = onSnapshot(
+        doc(db, 'counters', 'propertyCode'),
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as { lastNumber?: unknown };
+            setLastProductCodeNumber(
+              typeof data.lastNumber === 'number' && Number.isFinite(data.lastNumber)
+                ? data.lastNumber
+                : 0
+            );
+          } else {
+            setLastProductCodeNumber(0);
+          }
+        },
+        () => {
+          setLastProductCodeNumber(0);
+        }
+      );
+    } else {
+      setLastProductCodeNumber(0);
+    }
+
     return () => {
       unsubPublic();
       unsubOwned();
@@ -313,8 +383,9 @@ export function useModPropertyData() {
       unsubBuyerInq();
       unsubSellerInq();
       unsubUsers();
+      unsubCounter();
     };
-  }, [authReady, user, isAdmin, isAgent, seedStarterCatalog]);
+  }, [authReady, user, isAdmin, isAgent, canManageListings, seedStarterCatalog]);
 
   const createProperty = useCallback(
     async (input: PropertyFormInput): Promise<string> => {
@@ -346,6 +417,12 @@ export function useModPropertyData() {
         .filter((u) => u.length > 0)
         .slice(0, PROPERTY_LIMITS.deedImageUrlsMaxCount);
       const deedPublic = Boolean(input.deedPublic);
+      const cleanOwnerContactName = isAdmin
+        ? sanitizeText(input.ownerContactName ?? '', PROPERTY_LIMITS.ownerContactNameMax)
+        : '';
+      const cleanOwnerContactPhone = isAdmin
+        ? sanitizeText(input.ownerContactPhone ?? '', PROPERTY_LIMITS.ownerContactPhoneMax)
+        : '';
       const cleanAdminNotes = isAdmin
         ? sanitizeText(input.adminNotes ?? '', PROPERTY_LIMITS.adminNotesMax)
         : '';
@@ -405,28 +482,62 @@ export function useModPropertyData() {
       };
 
       try {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'properties', id), payload);
-        if (cleanDeedImageUrls.length > 0) {
-          batch.set(doc(db, 'properties', id, 'private', 'deed'), {
-            deedImageUrls: cleanDeedImageUrls,
-            updatedAt: serverTimestamp(),
+        const counterRef = doc(db, 'counters', 'propertyCode');
+        const propertyRef = doc(db, 'properties', id);
+
+        await runTransaction(db, async (tx) => {
+          const counterSnap = await tx.get(counterRef);
+          const nextNum =
+            counterSnap.exists() && typeof counterSnap.data().lastNumber === 'number'
+              ? counterSnap.data().lastNumber + 1
+              : Math.max(1, maxExistingCodeNumber + 1);
+          const allocatedCode = formatProductCode(nextNum);
+
+          if (counterSnap.exists()) {
+            tx.update(counterRef, {
+              lastNumber: nextNum,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            tx.set(counterRef, {
+              lastNumber: nextNum,
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          tx.set(propertyRef, {
+            ...payload,
+            productCode: allocatedCode,
           });
-        }
-        if (isAdmin && (cleanAdminNotes.length > 0 || cleanAdminImageUrls.length > 0)) {
-          batch.set(doc(db, 'properties', id, 'admin', 'secret'), {
-            adminNotes: cleanAdminNotes,
-            adminImageUrls: cleanAdminImageUrls,
-            updatedAt: serverTimestamp(),
-          });
-        }
-        await batch.commit();
+
+          if (cleanDeedImageUrls.length > 0) {
+            tx.set(doc(db, 'properties', id, 'private', 'deed'), {
+              deedImageUrls: cleanDeedImageUrls,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          if (
+            isAdmin &&
+            (cleanOwnerContactName.length > 0 ||
+              cleanOwnerContactPhone.length > 0 ||
+              cleanAdminNotes.length > 0 ||
+              cleanAdminImageUrls.length > 0)
+          ) {
+            tx.set(doc(db, 'properties', id, 'admin', 'secret'), {
+              ownerContactName: cleanOwnerContactName,
+              ownerContactPhone: cleanOwnerContactPhone,
+              adminNotes: cleanAdminNotes,
+              adminImageUrls: cleanAdminImageUrls,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
         return id;
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `properties/${id}`);
       }
     },
-    [user, userPublic, isAdmin, canManageListings]
+    [user, userPublic, isAdmin, canManageListings, maxExistingCodeNumber]
   );
 
   const updateProperty = useCallback(
@@ -466,64 +577,114 @@ export function useModPropertyData() {
         input.longitude <= 180;
 
       try {
-        const batch = writeBatch(db);
-        batch.update(doc(db, 'properties', propertyId), {
-          sellerName: sanitizeText(input.sellerName, PROPERTY_LIMITS.sellerNameMax),
-          title: sanitizeText(input.title, PROPERTY_LIMITS.titleMax),
-          description: sanitizeText(input.description, PROPERTY_LIMITS.descriptionMax),
-          propertyType: input.propertyType,
-          listingType: input.listingType,
-          status: input.status,
-          visibility: input.visibility,
-          price: Math.min(Math.max(1, Math.round(input.price)), PROPERTY_LIMITS.priceMax),
-          areaSqm: Math.min(Math.max(1, Number(input.areaSqm)), PROPERTY_LIMITS.areaMax),
-          landSqw: Math.min(Math.max(0, Number(input.landSqw)), PROPERTY_LIMITS.areaMax),
-          bedrooms: Math.min(Math.max(0, Math.round(input.bedrooms)), PROPERTY_LIMITS.roomMax),
-          bathrooms: Math.min(Math.max(0, Math.round(input.bathrooms)), PROPERTY_LIMITS.roomMax),
-          parkingSpaces: Math.min(Math.max(0, Math.round(input.parkingSpaces)), PROPERTY_LIMITS.roomMax),
-          province: sanitizeText(input.province, PROPERTY_LIMITS.provinceMax),
-          district: sanitizeText(input.district, PROPERTY_LIMITS.districtMax),
-          addressSummary: sanitizeText(input.addressSummary, PROPERTY_LIMITS.addressSummaryMax),
-          ...(hasValidCoords
-            ? {
-                latitude: Number(input.latitude!.toFixed(6)),
-                longitude: Number(input.longitude!.toFixed(6)),
-              }
-            : input.latitude === null && input.longitude === null
-            ? {
-                latitude: deleteField(),
-                longitude: deleteField(),
-              }
-            : {}),
-          imageUrl: cleanImageUrls[0],
-          imageUrls: cleanImageUrls,
-          deedImageUrls: deedPublic ? cleanDeedImageUrls : [],
-          deedPublic,
-          highlights: cleanHighlights,
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, 'properties', propertyId, 'private', 'deed'), {
-          deedImageUrls: cleanDeedImageUrls,
-          updatedAt: serverTimestamp(),
-        });
-        if (isAdmin && (input.adminNotes !== undefined || input.adminImageUrls !== undefined)) {
-          const cleanAdminNotes = sanitizeText(input.adminNotes ?? '', PROPERTY_LIMITS.adminNotesMax);
-          const cleanAdminImageUrls = (input.adminImageUrls ?? [])
-            .map((u) => sanitizeText(u, PROPERTY_LIMITS.imageUrlMax))
-            .filter((u) => u.length > 0)
-            .slice(0, PROPERTY_LIMITS.adminImageUrlsMaxCount);
-          batch.set(doc(db, 'properties', propertyId, 'admin', 'secret'), {
-            adminNotes: cleanAdminNotes,
-            adminImageUrls: cleanAdminImageUrls,
+        const propertyRef = doc(db, 'properties', propertyId);
+        const counterRef = doc(db, 'counters', 'propertyCode');
+
+        await runTransaction(db, async (tx) => {
+          const propSnap = await tx.get(propertyRef);
+          const existingCode =
+            propSnap.exists() && typeof propSnap.data().productCode === 'string'
+              ? propSnap.data().productCode.trim()
+              : '';
+
+          let allocatedCode: string | null = null;
+          if (!existingCode) {
+            const counterSnap = await tx.get(counterRef);
+            const nextNum =
+              counterSnap.exists() && typeof counterSnap.data().lastNumber === 'number'
+                ? counterSnap.data().lastNumber + 1
+                : Math.max(1, maxExistingCodeNumber + 1);
+            allocatedCode = formatProductCode(nextNum);
+
+            if (counterSnap.exists()) {
+              tx.update(counterRef, {
+                lastNumber: nextNum,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              tx.set(counterRef, {
+                lastNumber: nextNum,
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+
+          tx.update(propertyRef, {
+            ...(allocatedCode ? { productCode: allocatedCode } : {}),
+            sellerName: sanitizeText(input.sellerName, PROPERTY_LIMITS.sellerNameMax),
+            title: sanitizeText(input.title, PROPERTY_LIMITS.titleMax),
+            description: sanitizeText(input.description, PROPERTY_LIMITS.descriptionMax),
+            propertyType: input.propertyType,
+            listingType: input.listingType,
+            status: input.status,
+            visibility: input.visibility,
+            price: Math.min(Math.max(1, Math.round(input.price)), PROPERTY_LIMITS.priceMax),
+            areaSqm: Math.min(Math.max(1, Number(input.areaSqm)), PROPERTY_LIMITS.areaMax),
+            landSqw: Math.min(Math.max(0, Number(input.landSqw)), PROPERTY_LIMITS.areaMax),
+            bedrooms: Math.min(Math.max(0, Math.round(input.bedrooms)), PROPERTY_LIMITS.roomMax),
+            bathrooms: Math.min(Math.max(0, Math.round(input.bathrooms)), PROPERTY_LIMITS.roomMax),
+            parkingSpaces: Math.min(Math.max(0, Math.round(input.parkingSpaces)), PROPERTY_LIMITS.roomMax),
+            province: sanitizeText(input.province, PROPERTY_LIMITS.provinceMax),
+            district: sanitizeText(input.district, PROPERTY_LIMITS.districtMax),
+            addressSummary: sanitizeText(input.addressSummary, PROPERTY_LIMITS.addressSummaryMax),
+            ...(hasValidCoords
+              ? {
+                  latitude: Number(input.latitude!.toFixed(6)),
+                  longitude: Number(input.longitude!.toFixed(6)),
+                }
+              : input.latitude === null && input.longitude === null
+              ? {
+                  latitude: deleteField(),
+                  longitude: deleteField(),
+                }
+              : {}),
+            imageUrl: cleanImageUrls[0],
+            imageUrls: cleanImageUrls,
+            deedImageUrls: deedPublic ? cleanDeedImageUrls : [],
+            deedPublic,
+            highlights: cleanHighlights,
             updatedAt: serverTimestamp(),
           });
-        }
-        await batch.commit();
+
+          tx.set(doc(db, 'properties', propertyId, 'private', 'deed'), {
+            deedImageUrls: cleanDeedImageUrls,
+            updatedAt: serverTimestamp(),
+          });
+
+          if (
+            isAdmin &&
+            (input.ownerContactName !== undefined ||
+              input.ownerContactPhone !== undefined ||
+              input.adminNotes !== undefined ||
+              input.adminImageUrls !== undefined)
+          ) {
+            const cleanOwnerContactName = sanitizeText(
+              input.ownerContactName ?? '',
+              PROPERTY_LIMITS.ownerContactNameMax
+            );
+            const cleanOwnerContactPhone = sanitizeText(
+              input.ownerContactPhone ?? '',
+              PROPERTY_LIMITS.ownerContactPhoneMax
+            );
+            const cleanAdminNotes = sanitizeText(input.adminNotes ?? '', PROPERTY_LIMITS.adminNotesMax);
+            const cleanAdminImageUrls = (input.adminImageUrls ?? [])
+              .map((u) => sanitizeText(u, PROPERTY_LIMITS.imageUrlMax))
+              .filter((u) => u.length > 0)
+              .slice(0, PROPERTY_LIMITS.adminImageUrlsMaxCount);
+            tx.set(doc(db, 'properties', propertyId, 'admin', 'secret'), {
+              ownerContactName: cleanOwnerContactName,
+              ownerContactPhone: cleanOwnerContactPhone,
+              adminNotes: cleanAdminNotes,
+              adminImageUrls: cleanAdminImageUrls,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `properties/${propertyId}`);
       }
     },
-    [user, isAdmin, canManageListings]
+    [user, isAdmin, canManageListings, maxExistingCodeNumber]
   );
 
   const updatePropertyLocation = useCallback(
@@ -657,11 +818,16 @@ export function useModPropertyData() {
         const snap = await getDoc(doc(db, 'properties', propertyId, 'admin', 'secret'));
         if (!snap.exists()) return null;
         const data = snap.data() as {
+          ownerContactName?: unknown;
+          ownerContactPhone?: unknown;
           adminNotes?: unknown;
           adminImageUrls?: unknown;
           updatedAt?: PropertyAdminSecret['updatedAt'];
         };
         return {
+          ownerContactName: typeof data.ownerContactName === 'string' ? data.ownerContactName : '',
+          ownerContactPhone:
+            typeof data.ownerContactPhone === 'string' ? data.ownerContactPhone : '',
           adminNotes: typeof data.adminNotes === 'string' ? data.adminNotes : '',
           adminImageUrls: Array.isArray(data.adminImageUrls)
             ? data.adminImageUrls
@@ -681,14 +847,18 @@ export function useModPropertyData() {
     async (
       propertyId: string,
       adminNotes: string,
-      adminImageUrls: string[]
+      adminImageUrls: string[],
+      ownerContactName = '',
+      ownerContactPhone = ''
     ): Promise<void> => {
       if (!user || !isAdmin) {
-        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) คนเดียวเท่านั้นที่สามารถจัดการข้อมูลพิเศษนี้ได้');
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่สามารถจัดการข้อมูลพิเศษนี้ได้');
       }
       if (!VALID_ID_REGEX.test(propertyId)) {
         throw new Error('รหัสประกาศไม่ถูกต้อง');
       }
+      const cleanOwnerName = sanitizeText(ownerContactName, PROPERTY_LIMITS.ownerContactNameMax);
+      const cleanOwnerPhone = sanitizeText(ownerContactPhone, PROPERTY_LIMITS.ownerContactPhoneMax);
       const cleanNotes = sanitizeText(adminNotes, PROPERTY_LIMITS.adminNotesMax);
       const cleanImages = adminImageUrls
         .map((u) => sanitizeText(u, PROPERTY_LIMITS.imageUrlMax))
@@ -696,6 +866,8 @@ export function useModPropertyData() {
         .slice(0, PROPERTY_LIMITS.adminImageUrlsMaxCount);
       try {
         await setDoc(doc(db, 'properties', propertyId, 'admin', 'secret'), {
+          ownerContactName: cleanOwnerName,
+          ownerContactPhone: cleanOwnerPhone,
           adminNotes: cleanNotes,
           adminImageUrls: cleanImages,
           updatedAt: serverTimestamp(),
@@ -797,14 +969,54 @@ export function useModPropertyData() {
   );
 
   const updateInquiryStatus = useCallback(
-    async (inquiryId: string, status: InquiryStatus): Promise<void> => {
+    async (
+      inquiryId: string,
+      status: InquiryStatus,
+      confirmation?: InquiryConfirmationInput
+    ): Promise<void> => {
       if (!user) return;
       try {
+        if (status === 'confirmed') {
+          const cleanName = sanitizeText(
+            confirmation?.confirmedByName ?? '',
+            INQUIRY_LIMITS.confirmedByNameMax
+          );
+          if (cleanName.length < INQUIRY_LIMITS.confirmedByNameMin) {
+            throw new Error('กรุณาระบุชื่อ Agent หรือพนักงานผู้ยืนยันนัดหมาย');
+          }
+          const cleanRole = sanitizeText(
+            confirmation?.confirmedByRole ?? '',
+            INQUIRY_LIMITS.confirmedByRoleMax
+          );
+          const cleanPhone = sanitizeText(
+            confirmation?.confirmedByPhone ?? '',
+            INQUIRY_LIMITS.confirmedByPhoneMax
+          );
+          const cleanNote = sanitizeText(
+            confirmation?.confirmationNote ?? '',
+            INQUIRY_LIMITS.confirmationNoteMax
+          );
+
+          await updateDoc(doc(db, 'inquiries', inquiryId), {
+            status,
+            confirmedByUid: user.uid,
+            confirmedByName: cleanName,
+            confirmedByRole: cleanRole,
+            confirmedByPhone: cleanPhone,
+            confirmationNote: cleanNote,
+            updatedAt: serverTimestamp(),
+          });
+          return;
+        }
+
         await updateDoc(doc(db, 'inquiries', inquiryId), {
           status,
           updatedAt: serverTimestamp(),
         });
       } catch (error) {
+        if (error instanceof Error && error.message.includes('กรุณาระบุชื่อ Agent')) {
+          throw error;
+        }
         handleFirestoreError(error, OperationType.UPDATE, `inquiries/${inquiryId}`);
       }
     },
@@ -814,25 +1026,60 @@ export function useModPropertyData() {
   const updateUserRole = useCallback(
     async (targetUid: string, nextRole: AssignableRole): Promise<void> => {
       if (!user || !isAdmin) {
-        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) คนเดียวเท่านั้นที่สามารถกำหนดสิทธิ์ผู้ใช้ได้');
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่สามารถกำหนดสิทธิ์ผู้ใช้ได้');
       }
       if (!VALID_ID_REGEX.test(targetUid)) {
         throw new Error('รหัสผู้ใช้ไม่ถูกต้อง');
       }
+      if (targetUid === user.uid && isPrimaryAdmin) {
+        throw new Error('ไม่สามารถเปลี่ยนสิทธิ์ของ Admin หลักได้');
+      }
+
+      const targetIsCurrentCoAdmin = coAdminUid === targetUid;
+      if ((nextRole === 'admin' || targetIsCurrentCoAdmin) && !isPrimaryAdmin) {
+        throw new Error('เฉพาะ Admin หลักเท่านั้นที่สามารถแต่งตั้งหรือถอดถอน Admin คนที่ 2 ได้');
+      }
+      if (nextRole === 'admin' && coAdminUid && coAdminUid !== targetUid) {
+        throw new Error('ระบบรองรับ Admin สูงสุด 2 คนเท่านั้น กรุณาลดสิทธิ์ Admin คนที่ 2 คนปัจจุบันก่อนแต่งตั้งคนใหม่');
+      }
+
       try {
-        await updateDoc(doc(db, 'users', targetUid), {
-          role: nextRole,
-          updatedAt: serverTimestamp(),
-        });
+        if (nextRole === 'admin') {
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'users', targetUid), {
+            role: 'admin',
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'admins', 'coAdmin'), {
+            uid: targetUid,
+            assignedBy: user.uid,
+            updatedAt: serverTimestamp(),
+          });
+          await batch.commit();
+        } else if (targetIsCurrentCoAdmin) {
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'users', targetUid), {
+            role: nextRole,
+            updatedAt: serverTimestamp(),
+          });
+          batch.delete(doc(db, 'admins', 'coAdmin'));
+          await batch.commit();
+        } else {
+          await updateDoc(doc(db, 'users', targetUid), {
+            role: nextRole,
+            updatedAt: serverTimestamp(),
+          });
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `users/${targetUid}`);
       }
     },
-    [user, isAdmin]
+    [user, isAdmin, isPrimaryAdmin, coAdminUid]
   );
 
   return {
     properties,
+    nextProductCode,
     favorites,
     buyerInquiries,
     sellerInquiries,
