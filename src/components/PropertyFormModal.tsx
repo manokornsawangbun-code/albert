@@ -542,14 +542,8 @@ export function PropertyFormModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-[#0B272B]/32 backdrop-blur-[6px] flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
-      onClick={onClose}
-    >
-      <div
-        className="bg-gradient-to-br from-[#ECFBFA]/80 via-[#D8F3F3]/66 to-[#E5F8F6]/74 backdrop-blur-2xl backdrop-saturate-200 border border-white/75 rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-[inset_0_1.5px_0_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(13,148,136,0.14),0_32px_80px_-24px_rgba(11,58,66,0.34)]"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <div className="fixed inset-0 z-50 bg-[#0B272B]/32 backdrop-blur-[6px] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+      <div className="bg-gradient-to-br from-[#ECFBFA]/80 via-[#D8F3F3]/66 to-[#E5F8F6]/74 backdrop-blur-2xl backdrop-saturate-200 border border-white/75 rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-[inset_0_1.5px_0_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(13,148,136,0.14),0_32px_80px_-24px_rgba(11,58,66,0.34)]">
         <div className="sticky top-0 z-10 bg-gradient-to-b from-[#EEFBF9]/84 to-[#D9F3F2]/68 backdrop-blur-2xl backdrop-saturate-200 border-b border-white/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.94),0_6px_20px_-14px_rgba(13,74,82,0.18)] px-6 py-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold text-zinc-900">
             {editingProperty ? 'แก้ไขประกาศอสังหาริมทรัพย์' : 'ลงประกาศขายอสังหาริมทรัพย์ใหม่'}
@@ -557,8 +551,9 @@ export function PropertyFormModal({
           <button
             type="button"
             aria-label="ปิดหน้าต่าง"
+            disabled={submitting}
             onClick={onClose}
-            className="p-2 text-zinc-600 hover:text-zinc-900 rounded-xl hover:bg-white/60 transition-colors cursor-pointer"
+            className="p-2 text-zinc-600 hover:text-zinc-900 rounded-xl hover:bg-white/60 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <X className="w-5 h-5" />
           </button>
@@ -1428,13 +1423,6 @@ export function PropertyFormModal({
             )}
 
             <div className="pt-3 border-t border-white/65 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 text-sm font-medium text-zinc-700 hover:text-zinc-900 rounded-xl hover:bg-white/55 transition-colors cursor-pointer"
-              >
-                ยกเลิก
-              </button>
               <button
                 type="submit"
                 disabled={submitting || processingImages || processingDeedImages || processingAdminImages}

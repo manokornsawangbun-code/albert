@@ -80,85 +80,119 @@ export function HeroSection({
 
   return (
     <section className="pt-10 pb-12">
-      <div className="max-w-[1200px] mx-auto px-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
-          {/* Left Column */}
-          <div className="lg:col-span-6 flex flex-col justify-between py-2 space-y-8">
-            <div className="space-y-5">
-              <p className="text-xs font-medium tracking-wide text-[#8C6D46]">
-                คอลเลกชันอสังหาริมทรัพย์คัดสรร · ประเทศไทย
-              </p>
-              <h1
-                className="text-3xl sm:text-4xl lg:text-[2.75rem] font-semibold tracking-tight text-zinc-900 leading-[1.2]"
-                style={{ textWrap: 'balance' }}
-              >
-                ค้นพบพื้นที่อยู่อาศัยที่สะท้อนรสนิยมและการลงทุนที่ยั่งยืน
-              </h1>
-              <p className="text-base text-zinc-600 leading-relaxed max-w-xl">
-                รวบรวมบ้านเดี่ยว เพนท์เฮาส์ พูลวิลล่า และทาวน์โฮมทำเลศักยภาพ
-                พร้อมข้อมูลครบถ้วน บันทึกรายการโปรด และนัดหมายเข้าชมโครงการจริงได้ทันทีผ่านบัญชี Gmail
-              </p>
+      <div className="max-w-[1200px] mx-auto px-6 space-y-6 lg:space-y-8">
+        {/* Topmost: Integrated Search & Filter Bar */}
+        <div className="ios-glass-panel rounded-2xl p-4 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-7 relative">
+              <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => onSearchQueryChange(e.target.value)}
+                placeholder="ค้นหาทำเล ชื่อโครงการ หรือจังหวัด..."
+                className="w-full pl-10 pr-3 py-2.5 text-sm bg-white/50 border border-white/75 rounded-xl text-zinc-900 placeholder:text-zinc-500 focus:outline-none focus:border-[#1B4332]"
+              />
             </div>
-
-            {/* Integrated Search & Filter Bar */}
-            <div className="ios-glass-panel rounded-2xl p-4 space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                <div className="sm:col-span-7 relative">
-                  <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => onSearchQueryChange(e.target.value)}
-                    placeholder="ค้นหาทำเล ชื่อโครงการ หรือจังหวัด..."
-                    className="w-full pl-10 pr-3 py-2.5 text-sm bg-white/50 border border-white/75 rounded-xl text-zinc-900 placeholder:text-zinc-500 focus:outline-none focus:border-[#1B4332]"
-                  />
-                </div>
-                <div className="sm:col-span-5">
-                  <select
-                    aria-label="ประเภทอสังหาริมทรัพย์"
-                    value={selectedType}
-                    onChange={(e) => onSelectedTypeChange(e.target.value as PropertyType | 'all')}
-                    className="w-full px-3 py-2.5 text-sm bg-white/50 border border-white/75 rounded-xl text-zinc-900 focus:outline-none focus:border-[#1B4332]"
-                  >
-                    <option value="all">ทุกประเภท</option>
-                    {Object.entries(PROPERTY_TYPE_LABELS).map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4 pt-1">
-                <button
-                  type="button"
-                  onClick={onExploreCatalog}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1B4332] text-white text-sm font-medium rounded-xl shadow-[0_10px_24px_-10px_rgba(27,67,50,0.8)] hover:bg-[#143326] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <span>สำรวจโครงการทั้งหมด</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-                {canManageListings && (
-                  <button
-                    type="button"
-                    onClick={onOpenCreateProperty}
-                    className="px-4 py-2.5 text-sm font-medium text-zinc-700 hover:text-zinc-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    ลงประกาศขายอสังหาฯ
-                  </button>
-                )}
-              </div>
+            <div className="sm:col-span-5">
+              <select
+                aria-label="ประเภทอสังหาริมทรัพย์"
+                value={selectedType}
+                onChange={(e) => onSelectedTypeChange(e.target.value as PropertyType | 'all')}
+                className="w-full px-3 py-2.5 text-sm bg-white/50 border border-white/75 rounded-xl text-zinc-900 focus:outline-none focus:border-[#1B4332]"
+              >
+                <option value="all">ทุกประเภท</option>
+                {Object.entries(PROPERTY_TYPE_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
-          {/* Right Column: Auto-Looping Project Showcase Slideshow */}
-          <div className="lg:col-span-6">
+          <div className="flex flex-wrap items-center gap-4 pt-1">
+            <button
+              type="button"
+              onClick={onExploreCatalog}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1B4332] text-white text-sm font-medium rounded-xl shadow-[0_10px_24px_-10px_rgba(27,67,50,0.8)] hover:bg-[#143326] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>สำรวจโครงการทั้งหมด</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            {canManageListings && (
+              <button
+                type="button"
+                onClick={onOpenCreateProperty}
+                className="px-4 py-2.5 text-sm font-medium text-zinc-700 hover:text-zinc-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                ลงประกาศขายอสังหาฯ
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Full-width 4-column summary strip */}
+        <div className="ios-glass-panel rounded-3xl px-6 sm:px-8 py-5 grid grid-cols-2 lg:grid-cols-4 gap-6">
+          <div>
+            <p className="text-xs text-zinc-500">โครงการพร้อมขาย</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
+              {totalAvailable} รายการ
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-zinc-500">มูลค่าพอร์ตโฟลิโอรวม</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
+              {totalPortfolioValue > 0
+                ? `${(totalPortfolioValue / 1_000_000).toFixed(1)} ล้านบาท`
+                : '0 ล้านบาท'}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-zinc-500">พื้นที่จังหวัด</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
+              {provinceCount} จังหวัด
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-zinc-500">
+              {userRole === 'admin'
+                ? 'ประกาศที่ดูแล'
+                : userRole === 'agent'
+                ? 'ประกาศของคุณ'
+                : 'คำถามและนัดชมของคุณ'}
+            </p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
+              {canManageListings ? userListingCount : buyerInquiryCount} รายการ
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-7 lg:gap-8">
+          {/* Headline & Description */}
+          <div className="py-1 space-y-4">
+            <p className="text-xs font-medium tracking-wide text-[#8C6D46]">
+              คอลเลกชันอสังหาริมทรัพย์คัดสรร · ประเทศไทย
+            </p>
+            <h1
+              className="text-3xl sm:text-4xl lg:text-[2.75rem] font-semibold tracking-tight text-zinc-900 leading-[1.2] max-w-4xl"
+              style={{ textWrap: 'balance' }}
+            >
+              ค้นพบพื้นที่อยู่อาศัยที่สะท้อนรสนิยมและการลงทุนที่ยั่งยืน
+            </h1>
+            <p className="text-base text-zinc-600 leading-relaxed max-w-2xl">
+              รวบรวมบ้านเดี่ยว เพนท์เฮาส์ พูลวิลล่า และทาวน์โฮมทำเลศักยภาพ
+              พร้อมข้อมูลครบถ้วน บันทึกรายการโปรด และนัดหมายเข้าชมโครงการจริงได้ทันทีผ่านบัญชี Gmail
+            </p>
+          </div>
+
+          {/* Full-Width Auto-Looping Project Showcase Slideshow */}
+          <div>
             <div
               onMouseEnter={() => setIsHovering(true)}
               onMouseLeave={() => setIsHovering(false)}
               onClick={() => activeProperty && onOpenFeatured(activeProperty)}
-              className={`relative h-[320px] sm:h-[400px] lg:h-full min-h-[380px] rounded-3xl overflow-hidden bg-stone-200 ring-1 ring-white/85 shadow-[0_28px_60px_-26px_rgba(15,23,20,0.34)] ${
+              className={`relative h-[320px] sm:h-[420px] lg:h-[520px] rounded-3xl overflow-hidden bg-stone-200 ring-1 ring-white/85 shadow-[0_28px_60px_-26px_rgba(15,23,20,0.34)] ${
                 activeProperty ? 'cursor-pointer group' : ''
               }`}
             >
@@ -279,42 +313,6 @@ export function HeroSection({
                 )}
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* Full-width 4-column summary strip below hero split */}
-        <div className="mt-10 ios-glass-panel rounded-3xl px-6 sm:px-8 py-5 grid grid-cols-2 lg:grid-cols-4 gap-6">
-          <div>
-            <p className="text-xs text-zinc-500">โครงการพร้อมขาย</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
-              {totalAvailable} รายการ
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-zinc-500">มูลค่าพอร์ตโฟลิโอรวม</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
-              {totalPortfolioValue > 0
-                ? `${(totalPortfolioValue / 1_000_000).toFixed(1)} ล้านบาท`
-                : '0 ล้านบาท'}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-zinc-500">พื้นที่จังหวัด</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
-              {provinceCount} จังหวัด
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-zinc-500">
-              {userRole === 'admin'
-                ? 'ประกาศที่ดูแล'
-                : userRole === 'agent'
-                ? 'ประกาศของคุณ'
-                : 'คำถามและนัดชมของคุณ'}
-            </p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
-              {canManageListings ? userListingCount : buyerInquiryCount} รายการ
-            </p>
           </div>
         </div>
       </div>
