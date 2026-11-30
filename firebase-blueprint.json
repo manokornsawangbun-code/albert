@@ -148,6 +148,10 @@
           "type": "number",
           "description": "Asking price in THB."
         },
+        "pricePerRai": {
+          "type": "number",
+          "description": "Optional asking price per 1 rai in THB when enabled."
+        },
         "areaSqm": {
           "type": "number",
           "description": "Usable interior area in square meters."
@@ -202,11 +206,11 @@
         },
         "imageUrls": {
           "type": "array",
-          "description": "Ordered gallery of property images (1 to 15 items)."
+          "description": "Ordered gallery of property images (1 to 25 items)."
         },
         "deedImageUrls": {
           "type": "array",
-          "description": "Publicly visible land title deed images when deedPublic is true (0 to 6 items)."
+          "description": "Publicly visible land title deed images when deedPublic is true (0 to 10 items)."
         },
         "deedPublic": {
           "type": "boolean",
@@ -528,7 +532,7 @@
       "properties": {
         "deedImageUrls": {
           "type": "array",
-          "description": "Land title deed images (0 to 6 items)."
+          "description": "Land title deed images (0 to 10 items)."
         },
         "updatedAt": {
           "type": "string",
@@ -563,7 +567,7 @@
         },
         "adminImageUrls": {
           "type": "array",
-          "description": "Confidential land deed or internal document images visible exclusively to the single Admin (0 to 6 items)."
+          "description": "Confidential land deed or internal document images visible exclusively to the single Admin (0 to 10 items)."
         },
         "updatedAt": {
           "type": "string",

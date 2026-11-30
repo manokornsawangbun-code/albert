@@ -247,7 +247,8 @@ export function PropertyDetailModal({
 
   if (!property) return null;
 
-  const pricePerSqm = property.areaSqm > 0 ? Math.round(property.price / property.areaSqm) : 0;
+  const pricePerSqm =
+    property.price > 0 && property.areaSqm > 0 ? Math.round(property.price / property.areaSqm) : 0;
 
   async function handleInquirySubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -1063,14 +1064,36 @@ export function PropertyDetailModal({
             {/* Price Card */}
             <div className="ios-glass-panel rounded-2xl p-6">
               <div>
-                <p className="text-xs text-zinc-600">ราคาเสนอขาย</p>
-                <p className="mt-1 text-3xl font-semibold tabular-nums text-zinc-900">
-                  {formatTHB(property.price)}
-                </p>
-                {pricePerSqm > 0 && (
-                  <p className="mt-1 text-xs text-zinc-600 tabular-nums">
-                    เฉลี่ย {formatTHB(pricePerSqm)} / ตร.ม.
-                  </p>
+                {property.price > 0 ? (
+                  <>
+                    <p className="text-xs text-zinc-600">ราคาเสนอขาย</p>
+                    <p className="mt-1 text-3xl font-semibold tabular-nums text-zinc-900">
+                      {formatTHB(property.price)}
+                    </p>
+                    {typeof property.pricePerRai === 'number' && property.pricePerRai > 0 && (
+                      <p className="mt-1.5 text-sm font-semibold text-[#1B4332] tabular-nums">
+                        ราคาขายต่อไร่: {formatTHB(property.pricePerRai)}
+                      </p>
+                    )}
+                    {pricePerSqm > 0 && (
+                      <p className="mt-1 text-xs text-zinc-600 tabular-nums">
+                        เฉลี่ย {formatTHB(pricePerSqm)} / ตร.ม.
+                      </p>
+                    )}
+                  </>
+                ) : typeof property.pricePerRai === 'number' && property.pricePerRai > 0 ? (
+                  <>
+                    <p className="text-xs text-zinc-600">ราคาขายต่อไร่</p>
+                    <p className="mt-1 text-3xl font-semibold tabular-nums text-[#1B4332]">
+                      {formatTHB(property.pricePerRai)}
+                      <span className="text-base font-medium text-zinc-600"> / ไร่</span>
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-xs text-zinc-600">ราคาเสนอขาย</p>
+                    <p className="mt-1 text-2xl font-semibold text-zinc-800">ติดต่อสอบถามราคา</p>
+                  </>
                 )}
               </div>
             </div>

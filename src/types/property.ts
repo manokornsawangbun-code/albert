@@ -59,6 +59,7 @@ export interface PropertyListing {
   status: PropertyStatus;
   visibility: VisibilityType;
   price: number;
+  pricePerRai?: number;
   areaSqm: number;
   landSqw: number;
   bedrooms: number;
@@ -155,14 +156,14 @@ export const PROPERTY_LIMITS = {
   addressSummaryMax: 200,
   imageUrlMin: 1,
   imageUrlMax: 200000,
-  imageUrlsMaxCount: 15,
-  deedImageUrlsMaxCount: 6,
+  imageUrlsMaxCount: 25,
+  deedImageUrlsMaxCount: 10,
   ownerContactNameMin: 1,
   ownerContactNameMax: 100,
   ownerContactPhoneMin: 8,
   ownerContactPhoneMax: 30,
   adminNotesMax: 4000,
-  adminImageUrlsMaxCount: 6,
+  adminImageUrlsMaxCount: 10,
   highlightsMaxCount: 8,
   highlightItemMax: 100,
   priceMax: 10000000000,

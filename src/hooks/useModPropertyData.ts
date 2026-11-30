@@ -53,6 +53,7 @@ export interface PropertyFormInput {
   status: PropertyStatus;
   visibility: VisibilityType;
   price: number;
+  pricePerRai?: number | null;
   areaSqm: number;
   landSqw: number;
   bedrooms: number;
@@ -388,8 +389,8 @@ export function useModPropertyData() {
     };
   }, [authReady, user, isAdmin, isAgent, canManageListings, seedStarterCatalog]);
 
-  const createProperty = useCallback(
-    async (input: PropertyFormInput): Promise<string> => {
+  const createPropertyWithCode = useCallback(
+    async (input: PropertyFormInput): Promise<{ id: string; productCode: string }> => {
       if (!user) throw new Error('กรุณาเข้าสู่ระบบด้วย Gmail ก่อนลงประกาศ');
       if (!canManageListings) {
         throw new Error('เฉพาะผู้ดูแลระบบ (Admin) หรือนายหน้า (Agent) เท่านั้นที่สามารถเพิ่มประกาศได้');
@@ -444,6 +445,11 @@ export function useModPropertyData() {
         input.longitude >= -180 &&
         input.longitude <= 180;
 
+      const hasValidPricePerRai =
+        typeof input.pricePerRai === 'number' &&
+        Number.isFinite(input.pricePerRai) &&
+        input.pricePerRai > 0;
+
       const payload: Record<string, unknown> = {
         id,
         ownerId: user.uid,
@@ -457,8 +463,16 @@ export function useModPropertyData() {
         listingType: input.listingType,
         status: input.status,
         visibility: input.visibility,
-        price: Math.min(Math.max(1, Math.round(input.price)), PROPERTY_LIMITS.priceMax),
-        areaSqm: Math.min(Math.max(1, Number(input.areaSqm)), PROPERTY_LIMITS.areaMax),
+        price: Math.min(Math.max(0, Math.round(input.price)), PROPERTY_LIMITS.priceMax),
+        ...(hasValidPricePerRai
+          ? {
+              pricePerRai: Math.min(
+                Math.max(1, Math.round(input.pricePerRai!)),
+                PROPERTY_LIMITS.priceMax
+              ),
+            }
+          : {}),
+        areaSqm: Math.min(Math.max(0.01, Number(input.areaSqm)), PROPERTY_LIMITS.areaMax),
         landSqw: Math.min(Math.max(0, Number(input.landSqw)), PROPERTY_LIMITS.areaMax),
         bedrooms: Math.min(Math.max(0, Math.round(input.bedrooms)), PROPERTY_LIMITS.roomMax),
         bathrooms: Math.min(Math.max(0, Math.round(input.bathrooms)), PROPERTY_LIMITS.roomMax),
@@ -485,6 +499,7 @@ export function useModPropertyData() {
       try {
         const counterRef = doc(db, 'counters', 'propertyCode');
         const propertyRef = doc(db, 'properties', id);
+        let finalAllocatedCode = '';
 
         await runTransaction(db, async (tx) => {
           const counterSnap = await tx.get(counterRef);
@@ -493,6 +508,7 @@ export function useModPropertyData() {
               ? counterSnap.data().lastNumber + 1
               : Math.max(1, maxExistingCodeNumber + 1);
           const allocatedCode = formatProductCode(nextNum);
+          finalAllocatedCode = allocatedCode;
 
           if (counterSnap.exists()) {
             tx.update(counterRef, {
@@ -533,12 +549,20 @@ export function useModPropertyData() {
             });
           }
         });
-        return id;
+        return { id, productCode: finalAllocatedCode };
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `properties/${id}`);
       }
     },
     [user, userPublic, isAdmin, canManageListings, maxExistingCodeNumber]
+  );
+
+  const createProperty = useCallback(
+    async (input: PropertyFormInput): Promise<string> => {
+      const result = await createPropertyWithCode(input);
+      return result.id;
+    },
+    [createPropertyWithCode]
   );
 
   const updateProperty = useCallback(
@@ -610,6 +634,11 @@ export function useModPropertyData() {
             }
           }
 
+          const hasValidPricePerRai =
+            typeof input.pricePerRai === 'number' &&
+            Number.isFinite(input.pricePerRai) &&
+            input.pricePerRai > 0;
+
           tx.update(propertyRef, {
             ...(allocatedCode ? { productCode: allocatedCode } : {}),
             sellerName: sanitizeText(input.sellerName, PROPERTY_LIMITS.sellerNameMax),
@@ -619,8 +648,18 @@ export function useModPropertyData() {
             listingType: input.listingType,
             status: input.status,
             visibility: input.visibility,
-            price: Math.min(Math.max(1, Math.round(input.price)), PROPERTY_LIMITS.priceMax),
-            areaSqm: Math.min(Math.max(1, Number(input.areaSqm)), PROPERTY_LIMITS.areaMax),
+            price: Math.min(Math.max(0, Math.round(input.price)), PROPERTY_LIMITS.priceMax),
+            ...(hasValidPricePerRai
+              ? {
+                  pricePerRai: Math.min(
+                    Math.max(1, Math.round(input.pricePerRai!)),
+                    PROPERTY_LIMITS.priceMax
+                  ),
+                }
+              : input.pricePerRai === null
+              ? { pricePerRai: deleteField() }
+              : {}),
+            areaSqm: Math.min(Math.max(0.01, Number(input.areaSqm)), PROPERTY_LIMITS.areaMax),
             landSqw: Math.min(Math.max(0, Number(input.landSqw)), PROPERTY_LIMITS.areaMax),
             bedrooms: Math.min(Math.max(0, Math.round(input.bedrooms)), PROPERTY_LIMITS.roomMax),
             bathrooms: Math.min(Math.max(0, Math.round(input.bathrooms)), PROPERTY_LIMITS.roomMax),
@@ -1198,6 +1237,7 @@ export function useModPropertyData() {
     isSeeding,
     seedStarterCatalog,
     createProperty,
+    createPropertyWithCode,
     updateProperty,
     updatePropertyLocation,
     updatePropertyStatus,

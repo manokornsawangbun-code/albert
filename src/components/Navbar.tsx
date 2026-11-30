@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import {
   CalendarCheck,
+  Download,
   FileSpreadsheet,
   LogOut,
   Menu,
@@ -20,6 +21,7 @@ interface NavbarProps {
   onNavigate: (view: AppView) => void;
   onOpenCreateProperty: () => void;
   onOpenGoogleSheets: () => void;
+  onOpenImportGoogleSheets?: () => void;
   isSheetsLinked?: boolean;
   favoritesCount: number;
   pendingInquiriesCount: number;
@@ -31,6 +33,7 @@ export function Navbar({
   onNavigate,
   onOpenCreateProperty,
   onOpenGoogleSheets,
+  onOpenImportGoogleSheets,
   isSheetsLinked = false,
   favoritesCount,
   pendingInquiriesCount,
@@ -246,6 +249,19 @@ export function Navbar({
                       <span className="truncate">ลงประกาศขายอสังหาริมทรัพย์</span>
                     </button>
                   )}
+                  {isAdmin && onOpenImportGoogleSheets && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenImportGoogleSheets();
+                      }}
+                      className="w-full flex items-center gap-2.5 text-left px-3 py-2.5 rounded-xl text-[13px] font-medium text-teal-950 bg-teal-50/85 hover:bg-teal-100/80 border border-teal-700/20 hover:border-teal-700/40 shadow-2xs active:scale-[0.99] transition-all cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 text-teal-700 shrink-0" />
+                      <span className="truncate">นำเข้าประกาศใหม่จาก Google Sheets</span>
+                    </button>
+                  )}
                   {isAdmin && (
                     <button
                       type="button"
@@ -359,6 +375,19 @@ export function Navbar({
             >
               <FileSpreadsheet className="w-4 h-4" />
               <span>เชื่อมโยง Google Sheets</span>
+            </button>
+          )}
+          {isAdmin && onOpenImportGoogleSheets && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenImportGoogleSheets();
+                setMobileNavOpen(false);
+              }}
+              className="inline-flex items-center gap-2 text-left py-2 text-sm font-medium text-teal-800"
+            >
+              <Download className="w-4 h-4" />
+              <span>นำเข้าประกาศใหม่จาก Google Sheets</span>
             </button>
           )}
         </div>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { Building2, ChevronLeft, ChevronRight, EyeOff, Heart } from 'lucide-react';
 import {
+  formatThaiLandArea,
   formatTHB,
   getPropertyGallery,
   PROPERTY_STATUS_LABELS,
@@ -218,13 +219,37 @@ export function PropertyCard({
           </h3>
         </div>
 
-        <div className="pt-3 border-t border-white/60 flex items-baseline justify-between gap-4">
-          <p className="text-lg font-semibold tabular-nums text-zinc-900">
-            {formatTHB(property.price)}
-          </p>
-          <p className="text-xs text-zinc-500 tabular-nums whitespace-nowrap">
-            {property.bedrooms > 0 ? `${property.bedrooms} นอน · ` : ''}
-            {property.areaSqm.toLocaleString('th-TH')} ตร.ม.
+        <div className="pt-3 border-t border-white/60 flex items-end justify-between gap-4">
+          <div className="min-w-0">
+            {property.price > 0 ? (
+              <>
+                <p className="text-lg font-semibold tabular-nums text-zinc-900">
+                  {formatTHB(property.price)}
+                </p>
+                {typeof property.pricePerRai === 'number' && property.pricePerRai > 0 && (
+                  <p className="text-xs font-medium tabular-nums text-[#1B4332]">
+                    ไร่ละ {formatTHB(property.pricePerRai)}
+                  </p>
+                )}
+              </>
+            ) : typeof property.pricePerRai === 'number' && property.pricePerRai > 0 ? (
+              <p className="text-lg font-semibold tabular-nums text-[#1B4332]">
+                ไร่ละ {formatTHB(property.pricePerRai)}
+              </p>
+            ) : (
+              <p className="text-base font-semibold text-zinc-700">สอบถามราคา</p>
+            )}
+          </div>
+          <p className="text-xs text-zinc-500 tabular-nums text-right leading-snug shrink-0">
+            <span className="block whitespace-nowrap">
+              {property.bedrooms > 0 ? `${property.bedrooms} นอน · ` : ''}
+              {property.areaSqm.toLocaleString('th-TH')} ตร.ม.
+            </span>
+            {property.landSqw > 0 && (
+              <span className="block text-[11px] font-medium text-zinc-600 whitespace-nowrap">
+                {formatThaiLandArea(property.landSqw)}
+              </span>
+            )}
           </p>
         </div>
       </div>

@@ -283,9 +283,19 @@ export function HeroSection({
                     </h2>
                   </div>
                   <div className="text-left sm:text-right shrink-0">
-                    <p className="text-[11px] text-white/75">ราคาเสนอขาย</p>
+                    <p className="text-[11px] text-white/75">
+                      {activeProperty && activeProperty.price <= 0 && activeProperty.pricePerRai
+                        ? 'ราคาขายต่อไร่'
+                        : 'ราคาเสนอขาย'}
+                    </p>
                     <p className="text-lg sm:text-xl font-semibold tabular-nums text-white">
-                      {activeProperty ? formatTHB(activeProperty.price) : '฿68,500,000'}
+                      {!activeProperty
+                        ? '฿68,500,000'
+                        : activeProperty.price > 0
+                        ? formatTHB(activeProperty.price)
+                        : activeProperty.pricePerRai && activeProperty.pricePerRai > 0
+                        ? `ไร่ละ ${formatTHB(activeProperty.pricePerRai)}`
+                        : 'สอบถามราคา'}
                     </p>
                   </div>
                 </div>

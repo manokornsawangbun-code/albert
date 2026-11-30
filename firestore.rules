@@ -107,7 +107,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'productCode', 'ownerId', 'sellerName', 'title', 'description',
           'propertyType', 'listingType', 'status', 'visibility',
-          'price', 'areaSqm', 'landSqw', 'bedrooms', 'bathrooms', 'parkingSpaces',
+          'price', 'pricePerRai', 'areaSqm', 'landSqw', 'bedrooms', 'bathrooms', 'parkingSpaces',
           'province', 'district', 'addressSummary', 'latitude', 'longitude',
           'imageUrl', 'imageUrls', 'deedImageUrls', 'deedPublic', 'highlights',
           'featured', 'createdAt', 'updatedAt'
@@ -127,7 +127,8 @@ service cloud.firestore {
         && data.listingType is string && data.listingType in ['sale', 'rent']
         && data.status is string && data.status in ['available', 'reserved', 'sold']
         && data.visibility is string && data.visibility in ['public', 'hidden']
-        && data.price is number && data.price > 0 && data.price <= 10000000000
+        && data.price is number && data.price >= 0 && data.price <= 10000000000
+        && (!('pricePerRai' in data) || (data.pricePerRai is number && data.pricePerRai > 0 && data.pricePerRai <= 10000000000))
         && data.areaSqm is number && data.areaSqm > 0 && data.areaSqm <= 1000000
         && data.landSqw is number && data.landSqw >= 0 && data.landSqw <= 1000000
         && data.bedrooms is number && data.bedrooms >= 0 && data.bedrooms <= 50
@@ -142,14 +143,14 @@ service cloud.firestore {
         && (!('imageUrls' in data) || (
           data.imageUrls is list
           && data.imageUrls.size() >= 1
-          && data.imageUrls.size() <= 15
+          && data.imageUrls.size() <= 25
           && data.imageUrls[0] is string
           && data.imageUrls[0].size() >= 1
           && data.imageUrls[0].size() <= 200000
         ))
         && (!('deedImageUrls' in data) || (
           data.deedImageUrls is list
-          && data.deedImageUrls.size() <= 6
+          && data.deedImageUrls.size() <= 10
           && (data.deedImageUrls.size() == 0 || (
             data.deedImageUrls[0] is string
             && data.deedImageUrls[0].size() >= 1
@@ -168,7 +169,7 @@ service cloud.firestore {
       return data.keys().hasAll(['deedImageUrls', 'updatedAt'])
         && data.keys().hasOnly(['deedImageUrls', 'updatedAt'])
         && data.deedImageUrls is list
-        && data.deedImageUrls.size() <= 6
+        && data.deedImageUrls.size() <= 10
         && (data.deedImageUrls.size() == 0 || (
           data.deedImageUrls[0] is string
           && data.deedImageUrls[0].size() >= 1
@@ -197,7 +198,7 @@ service cloud.firestore {
         && data.adminNotes.size() >= 0
         && data.adminNotes.size() <= 4000
         && data.adminImageUrls is list
-        && data.adminImageUrls.size() <= 6
+        && data.adminImageUrls.size() <= 10
         && (data.adminImageUrls.size() == 0 || (
           data.adminImageUrls[0] is string
           && data.adminImageUrls[0].size() >= 1
@@ -218,7 +219,7 @@ service cloud.firestore {
         && data.propertyId is string && data.propertyId == propertyId && isValidId(data.propertyId)
         && data.userId is string && data.userId == userId && isValidId(data.userId)
         && data.propertyTitle is string && data.propertyTitle.size() >= 3 && data.propertyTitle.size() <= 140
-        && data.propertyPrice is number && data.propertyPrice > 0 && data.propertyPrice <= 10000000000
+        && data.propertyPrice is number && data.propertyPrice >= 0 && data.propertyPrice <= 10000000000
         && data.propertyImageUrl is string && data.propertyImageUrl.size() >= 1 && data.propertyImageUrl.size() <= 200000
         && data.propertyDistrict is string && data.propertyDistrict.size() >= 2 && data.propertyDistrict.size() <= 80
         && data.createdAt is timestamp;
@@ -441,7 +442,7 @@ service cloud.firestore {
             && incoming().featured == existing().featured
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'productCode', 'sellerName', 'title', 'description', 'propertyType', 'listingType',
-              'status', 'visibility', 'price', 'areaSqm', 'landSqw',
+              'status', 'visibility', 'price', 'pricePerRai', 'areaSqm', 'landSqw',
               'bedrooms', 'bathrooms', 'parkingSpaces', 'province', 'district',
               'addressSummary', 'latitude', 'longitude', 'imageUrl', 'imageUrls',
               'deedImageUrls', 'deedPublic', 'highlights', 'updatedAt'

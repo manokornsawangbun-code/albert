@@ -29,45 +29,156 @@ interface PropertyFormModalProps {
   onSave: (input: PropertyFormInput, editingId?: string) => Promise<void>;
 }
 
-async function compressImageFile(file: File): Promise<string> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์ภาพได้'));
-    reader.readAsDataURL(file);
-  });
+const IMAGE_EXTENSION_REGEX = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i;
 
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+function isLikelyImageFile(file: File): boolean {
+  if (file.type && file.type.startsWith('image/')) return true;
+  return IMAGE_EXTENSION_REGEX.test(file.name);
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error('รูปแบบไฟล์รูปภาพไม่ถูกต้อง'));
-    image.src = dataUrl;
+    image.onerror = () =>
+      reject(new Error('รูปแบบไฟล์รูปภาพไม่รองรับ (แนะนำใช้ไฟล์ JPG, PNG หรือ WebP)'));
+    image.src = src;
   });
+}
+
+async function compressDataUrlToTarget(
+  dataUrl: string,
+  targetBytes: number,
+  hardMaxBytes = PROPERTY_LIMITS.imageUrlMax - 10000
+): Promise<string> {
+  if (!dataUrl.startsWith('data:image/')) return dataUrl;
+  if (dataUrl.length <= targetBytes) return dataUrl;
+
+  const img = await loadImageElement(dataUrl);
 
   const renderAttempt = (maxDim: number, quality: number): string => {
-    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-    const width = Math.max(1, Math.round(img.width * scale));
-    const height = Math.max(1, Math.round(img.height * scale));
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const width = Math.max(1, Math.round((img.width || 1) * scale));
+    const height = Math.max(1, Math.round((img.height || 1) * scale));
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return dataUrl;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
     ctx.drawImage(img, 0, 0, width, height);
     return canvas.toDataURL('image/jpeg', quality);
   };
 
-  let output = renderAttempt(780, 0.66);
-  if (output.length > 52000) {
-    output = renderAttempt(660, 0.56);
+  const steps: Array<[number, number]> = [
+    [960, 0.74],
+    [820, 0.66],
+    [700, 0.58],
+    [600, 0.5],
+    [520, 0.44],
+    [440, 0.38],
+    [380, 0.34],
+    [320, 0.3],
+    [260, 0.26],
+  ];
+
+  let best = dataUrl;
+  for (const [maxDim, quality] of steps) {
+    const attempt = renderAttempt(maxDim, quality);
+    if (attempt.length < best.length) {
+      best = attempt;
+    }
+    if (attempt.length <= targetBytes) {
+      return attempt;
+    }
   }
-  if (output.length > 52000) {
-    output = renderAttempt(560, 0.48);
+
+  if (best.length <= hardMaxBytes) {
+    return best;
   }
-  if (output.length > 65000) {
-    throw new Error(`ไฟล์ "${file.name}" มีขนาดใหญ่เกินไปหลังการบีบอัด`);
+
+  throw new Error('ไฟล์มีขนาดใหญ่เกินไปหลังการบีบอัด');
+}
+
+async function compressImageFile(file: File, targetBytes = 42000): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error(`ไม่สามารถอ่านไฟล์ "${file.name}" ได้`));
+    reader.readAsDataURL(file);
+  });
+
+  try {
+    return await compressDataUrlToTarget(
+      dataUrl,
+      targetBytes,
+      PROPERTY_LIMITS.imageUrlMax - 10000
+    );
+  } catch (err) {
+    throw new Error(
+      err instanceof Error
+        ? `ไฟล์ "${file.name}": ${err.message}`
+        : `ไม่สามารถประมวลผลไฟล์ "${file.name}" ได้`
+    );
   }
-  return output;
+}
+
+async function fitImageListToBudget(
+  urls: string[],
+  maxTotalBytes: number,
+  extraCopyFirst = false
+): Promise<string[]> {
+  const calcTotal = (list: string[]) => {
+    const base = list.reduce((sum, u) => sum + u.length, 0);
+    return extraCopyFirst && list.length > 0 ? base + list[0].length : base;
+  };
+
+  if (calcTotal(urls) <= maxTotalBytes) {
+    return urls;
+  }
+
+  const dataUriIndices = urls
+    .map((u, idx) => (u.startsWith('data:image/') ? idx : -1))
+    .filter((idx) => idx >= 0);
+
+  if (dataUriIndices.length === 0) {
+    return urls;
+  }
+
+  const nonDataBytes = urls.reduce(
+    (sum, u, idx) =>
+      u.startsWith('data:image/')
+        ? sum
+        : sum + u.length * (extraCopyFirst && idx === 0 ? 2 : 1),
+    0
+  );
+  const availableForData = Math.max(80000, maxTotalBytes - nonDataBytes);
+  const weightedSlots =
+    dataUriIndices.length + (extraCopyFirst && urls[0]?.startsWith('data:image/') ? 1 : 0);
+  const perImageTarget = Math.max(
+    14000,
+    Math.floor(availableForData / Math.max(1, weightedSlots)) - 1200
+  );
+
+  const next = [...urls];
+  await Promise.all(
+    dataUriIndices.map(async (idx) => {
+      if (next[idx].length > perImageTarget) {
+        try {
+          next[idx] = await compressDataUrlToTarget(
+            next[idx],
+            perImageTarget,
+            PROPERTY_LIMITS.imageUrlMax - 10000
+          );
+        } catch {
+          // Keep existing compressed image if further recompression fails
+        }
+      }
+    })
+  );
+
+  return next;
 }
 
 export function PropertyFormModal({
@@ -83,17 +194,21 @@ export function PropertyFormModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const deedFileInputRef = useRef<HTMLInputElement>(null);
   const adminFileInputRef = useRef<HTMLInputElement>(null);
+  const initializedModalKeyRef = useRef<string | null>(null);
 
   const [title, setTitle] = useState('');
   const [sellerName, setSellerName] = useState('');
   const [propertyType, setPropertyType] = useState<PropertyType>('house');
   const [status, setStatus] = useState<PropertyStatus>('available');
   const [visibility, setVisibility] = useState<VisibilityType>('public');
+  const [enablePrice, setEnablePrice] = useState(true);
   const [price, setPrice] = useState('18500000');
+  const [enablePricePerRai, setEnablePricePerRai] = useState(false);
+  const [pricePerRai, setPricePerRai] = useState('');
   const [areaSqm, setAreaSqm] = useState('320');
   const [landRai, setLandRai] = useState('0');
   const [landNgan, setLandNgan] = useState('0');
-  const [landWah, setLandWah] = useState('85');
+  const [landWah, setLandWah] = useState('80');
   const [bedrooms, setBedrooms] = useState('4');
   const [bathrooms, setBathrooms] = useState('4');
   const [parkingSpaces, setParkingSpaces] = useState('2');
@@ -106,11 +221,13 @@ export function PropertyFormModal({
   const [customUrlInput, setCustomUrlInput] = useState('');
   const [processingImages, setProcessingImages] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [galleryNotice, setGalleryNotice] = useState<string | null>(null);
   const [deedImageUrls, setDeedImageUrls] = useState<string[]>([]);
   const [deedPublic, setDeedPublic] = useState(false);
   const [deedCustomUrlInput, setDeedCustomUrlInput] = useState('');
   const [processingDeedImages, setProcessingDeedImages] = useState(false);
   const [isDraggingDeed, setIsDraggingDeed] = useState(false);
+  const [deedNotice, setDeedNotice] = useState<string | null>(null);
   const [description, setDescription] = useState('');
   const [ownerContactName, setOwnerContactName] = useState('');
   const [ownerContactPhone, setOwnerContactPhone] = useState('');
@@ -119,14 +236,27 @@ export function PropertyFormModal({
   const [adminCustomUrlInput, setAdminCustomUrlInput] = useState('');
   const [processingAdminImages, setProcessingAdminImages] = useState(false);
   const [isDraggingAdmin, setIsDraggingAdmin] = useState(false);
+  const [adminNotice, setAdminNotice] = useState<string | null>(null);
   const [highlightsText, setHighlightsText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      initializedModalKeyRef.current = null;
+      return;
+    }
+    const modalKey = editingProperty?.id ?? '__new__';
+    if (initializedModalKeyRef.current === modalKey) {
+      return;
+    }
+    initializedModalKeyRef.current = modalKey;
+
     let cancelled = false;
     setError(null);
+    setGalleryNotice(null);
+    setDeedNotice(null);
+    setAdminNotice(null);
     setCustomUrlInput('');
     setDeedCustomUrlInput('');
     setAdminCustomUrlInput('');
@@ -136,7 +266,14 @@ export function PropertyFormModal({
       setPropertyType(editingProperty.propertyType);
       setStatus(editingProperty.status);
       setVisibility(editingProperty.visibility);
-      setPrice(String(editingProperty.price));
+      const hasTotalPrice =
+        typeof editingProperty.price === 'number' && editingProperty.price > 0;
+      setEnablePrice(hasTotalPrice);
+      setPrice(hasTotalPrice ? String(editingProperty.price) : '');
+      const hasPerRai =
+        typeof editingProperty.pricePerRai === 'number' && editingProperty.pricePerRai > 0;
+      setEnablePricePerRai(hasPerRai);
+      setPricePerRai(hasPerRai ? String(editingProperty.pricePerRai) : '');
       setAreaSqm(String(editingProperty.areaSqm));
       const landParts = splitLandSqw(editingProperty.landSqw);
       setLandRai(String(landParts.rai));
@@ -194,11 +331,14 @@ export function PropertyFormModal({
       setPropertyType('house');
       setStatus('available');
       setVisibility('public');
+      setEnablePrice(true);
       setPrice('18500000');
+      setEnablePricePerRai(false);
+      setPricePerRai('');
       setAreaSqm('320');
       setLandRai('0');
       setLandNgan('0');
-      setLandWah('85');
+      setLandWah('80');
       setBedrooms('4');
       setBathrooms('4');
       setParkingSpaces('2');
@@ -236,41 +376,78 @@ export function PropertyFormModal({
   async function handleFilesSelected(files: FileList | null) {
     if (!files || files.length === 0) return;
     setError(null);
+    setGalleryNotice(null);
+
+    const fileList = Array.from(files);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
 
     const remainingSlots = PROPERTY_LIMITS.imageUrlsMaxCount - imageUrls.length;
     if (remainingSlots <= 0) {
-      setError(`อัปโหลดได้สูงสุด ${PROPERTY_LIMITS.imageUrlsMaxCount} รูปภาพต่อประกาศ`);
+      setGalleryNotice(
+        `อัปโหลดครบสูงสุด ${PROPERTY_LIMITS.imageUrlsMaxCount} รูปแล้ว กรุณาลบรูปเดิมบางรูปก่อนเพิ่มรูปใหม่`
+      );
       return;
     }
 
-    const selectedFiles = Array.from(files).slice(0, remainingSlots);
-    const invalidFile = selectedFiles.find((f) => !f.type.startsWith('image/'));
-    if (invalidFile) {
-      setError(`ไฟล์ "${invalidFile.name}" ไม่ใช่รูปภาพ กรุณาเลือกไฟล์ JPG, PNG หรือ WebP`);
+    const validFiles = fileList.filter((f) => isLikelyImageFile(f));
+    const skippedInvalid = fileList.length - validFiles.length;
+    if (validFiles.length === 0) {
+      setGalleryNotice('ไฟล์ที่เลือกไม่ใช่รูปภาพ กรุณาเลือกไฟล์ JPG, PNG หรือ WebP');
       return;
     }
+
+    const selectedFiles = validFiles.slice(0, remainingSlots);
+    const targetPerImage = imageUrls.length + selectedFiles.length > 15 ? 30000 : 42000;
 
     setProcessingImages(true);
     try {
-      const compressed = await Promise.all(selectedFiles.map((file) => compressImageFile(file)));
-      setImageUrls((prev) =>
-        [...prev, ...compressed].slice(0, PROPERTY_LIMITS.imageUrlsMaxCount)
+      const results = await Promise.allSettled(
+        selectedFiles.map((file) => compressImageFile(file, targetPerImage))
       );
-      if (files.length > remainingSlots) {
-        setError(`เพิ่มรูปภาพแล้ว ${remainingSlots} รูป (จำกัดสูงสุด ${PROPERTY_LIMITS.imageUrlsMaxCount} รูปต่อประกาศ)`);
+      const succeeded: string[] = [];
+      const failedMessages: string[] = [];
+
+      for (const res of results) {
+        if (res.status === 'fulfilled') {
+          succeeded.push(res.value);
+        } else {
+          failedMessages.push(
+            res.reason instanceof Error ? res.reason.message : 'ไม่สามารถประมวลผลรูปภาพบางไฟล์ได้'
+          );
+        }
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'ไม่สามารถประมวลผลรูปภาพได้');
+
+      if (succeeded.length > 0) {
+        setImageUrls((prev) =>
+          [...prev, ...succeeded].slice(0, PROPERTY_LIMITS.imageUrlsMaxCount)
+        );
+      }
+
+      const notices: string[] = [];
+      if (validFiles.length > remainingSlots) {
+        notices.push(
+          `เพิ่มได้อีก ${remainingSlots} รูป (จำกัดสูงสุด ${PROPERTY_LIMITS.imageUrlsMaxCount} รูปต่อประกาศ)`
+        );
+      }
+      if (skippedInvalid > 0) {
+        notices.push(`ข้ามไฟล์ที่ไม่ใช่รูปภาพ ${skippedInvalid} ไฟล์`);
+      }
+      if (failedMessages.length > 0) {
+        notices.push(failedMessages[0]);
+      }
+      if (notices.length > 0) {
+        setGalleryNotice(notices.join(' · '));
+      }
     } finally {
       setProcessingImages(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
     }
   }
 
   function handleAddPreset(url: string) {
     setError(null);
+    setGalleryNotice(null);
     if (imageUrls.includes(url)) {
       if (imageUrls.length > 1) {
         setImageUrls((prev) => prev.filter((u) => u !== url));
@@ -278,7 +455,7 @@ export function PropertyFormModal({
       return;
     }
     if (imageUrls.length >= PROPERTY_LIMITS.imageUrlsMaxCount) {
-      setError(`เพิ่มได้สูงสุด ${PROPERTY_LIMITS.imageUrlsMaxCount} รูปภาพ กรุณาลบรูปเดิมออกก่อน`);
+      setGalleryNotice(`เพิ่มได้สูงสุด ${PROPERTY_LIMITS.imageUrlsMaxCount} รูปภาพ กรุณาลบรูปเดิมออกก่อน`);
       return;
     }
     setImageUrls((prev) => [...prev, url]);
@@ -288,8 +465,9 @@ export function PropertyFormModal({
     const trimmed = customUrlInput.trim();
     if (!trimmed) return;
     setError(null);
+    setGalleryNotice(null);
     if (imageUrls.length >= PROPERTY_LIMITS.imageUrlsMaxCount) {
-      setError(`เพิ่มได้สูงสุด ${PROPERTY_LIMITS.imageUrlsMaxCount} รูปภาพ`);
+      setGalleryNotice(`เพิ่มได้สูงสุด ${PROPERTY_LIMITS.imageUrlsMaxCount} รูปภาพ`);
       return;
     }
     if (imageUrls.includes(trimmed)) {
@@ -310,44 +488,80 @@ export function PropertyFormModal({
   }
 
   function handleRemoveImage(index: number) {
+    setGalleryNotice(null);
     setImageUrls((prev) => prev.filter((_, idx) => idx !== index));
   }
 
   async function handleDeedFilesSelected(files: FileList | null) {
     if (!files || files.length === 0) return;
     setError(null);
+    setDeedNotice(null);
+
+    const fileList = Array.from(files);
+    if (deedFileInputRef.current) {
+      deedFileInputRef.current.value = '';
+    }
 
     const remainingSlots = PROPERTY_LIMITS.deedImageUrlsMaxCount - deedImageUrls.length;
     if (remainingSlots <= 0) {
-      setError(`อัปโหลดรูปภาพโฉนดที่ดินได้สูงสุด ${PROPERTY_LIMITS.deedImageUrlsMaxCount} รูปต่อประกาศ`);
+      setDeedNotice(
+        `อัปโหลดรูปโฉนดที่ดินครบสูงสุด ${PROPERTY_LIMITS.deedImageUrlsMaxCount} รูปแล้ว กรุณาลบรูปเดิมก่อน`
+      );
       return;
     }
 
-    const selectedFiles = Array.from(files).slice(0, remainingSlots);
-    const invalidFile = selectedFiles.find((f) => !f.type.startsWith('image/'));
-    if (invalidFile) {
-      setError(`ไฟล์ "${invalidFile.name}" ไม่ใช่รูปภาพ กรุณาเลือกไฟล์ JPG, PNG หรือ WebP`);
+    const validFiles = fileList.filter((f) => isLikelyImageFile(f));
+    const skippedInvalid = fileList.length - validFiles.length;
+    if (validFiles.length === 0) {
+      setDeedNotice('ไฟล์ที่เลือกไม่ใช่รูปภาพ กรุณาเลือกไฟล์ JPG, PNG หรือ WebP');
       return;
     }
+
+    const selectedFiles = validFiles.slice(0, remainingSlots);
 
     setProcessingDeedImages(true);
     try {
-      const compressed = await Promise.all(selectedFiles.map((file) => compressImageFile(file)));
-      setDeedImageUrls((prev) =>
-        [...prev, ...compressed].slice(0, PROPERTY_LIMITS.deedImageUrlsMaxCount)
+      const results = await Promise.allSettled(
+        selectedFiles.map((file) => compressImageFile(file, 45000))
       );
-      if (files.length > remainingSlots) {
-        setError(
-          `เพิ่มรูปโฉนดที่ดินแล้ว ${remainingSlots} รูป (จำกัดสูงสุด ${PROPERTY_LIMITS.deedImageUrlsMaxCount} รูปต่อประกาศ)`
+      const succeeded: string[] = [];
+      const failedMessages: string[] = [];
+
+      for (const res of results) {
+        if (res.status === 'fulfilled') {
+          succeeded.push(res.value);
+        } else {
+          failedMessages.push(
+            res.reason instanceof Error
+              ? res.reason.message
+              : 'ไม่สามารถประมวลผลรูปภาพโฉนดที่ดินบางไฟล์ได้'
+          );
+        }
+      }
+
+      if (succeeded.length > 0) {
+        setDeedImageUrls((prev) =>
+          [...prev, ...succeeded].slice(0, PROPERTY_LIMITS.deedImageUrlsMaxCount)
         );
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'ไม่สามารถประมวลผลรูปภาพโฉนดที่ดินได้');
+
+      const notices: string[] = [];
+      if (validFiles.length > remainingSlots) {
+        notices.push(
+          `เพิ่มรูปโฉนดได้อีก ${remainingSlots} รูป (จำกัดสูงสุด ${PROPERTY_LIMITS.deedImageUrlsMaxCount} รูปต่อประกาศ)`
+        );
+      }
+      if (skippedInvalid > 0) {
+        notices.push(`ข้ามไฟล์ที่ไม่ใช่รูปภาพ ${skippedInvalid} ไฟล์`);
+      }
+      if (failedMessages.length > 0) {
+        notices.push(failedMessages[0]);
+      }
+      if (notices.length > 0) {
+        setDeedNotice(notices.join(' · '));
+      }
     } finally {
       setProcessingDeedImages(false);
-      if (deedFileInputRef.current) {
-        deedFileInputRef.current.value = '';
-      }
     }
   }
 
@@ -355,8 +569,9 @@ export function PropertyFormModal({
     const trimmed = deedCustomUrlInput.trim();
     if (!trimmed) return;
     setError(null);
+    setDeedNotice(null);
     if (deedImageUrls.length >= PROPERTY_LIMITS.deedImageUrlsMaxCount) {
-      setError(`เพิ่มรูปภาพโฉนดที่ดินได้สูงสุด ${PROPERTY_LIMITS.deedImageUrlsMaxCount} รูป`);
+      setDeedNotice(`เพิ่มรูปภาพโฉนดที่ดินได้สูงสุด ${PROPERTY_LIMITS.deedImageUrlsMaxCount} รูป`);
       return;
     }
     if (deedImageUrls.includes(trimmed)) {
@@ -368,44 +583,80 @@ export function PropertyFormModal({
   }
 
   function handleRemoveDeedImage(index: number) {
+    setDeedNotice(null);
     setDeedImageUrls((prev) => prev.filter((_, idx) => idx !== index));
   }
 
   async function handleAdminFilesSelected(files: FileList | null) {
     if (!files || files.length === 0) return;
     setError(null);
+    setAdminNotice(null);
+
+    const fileList = Array.from(files);
+    if (adminFileInputRef.current) {
+      adminFileInputRef.current.value = '';
+    }
 
     const remainingSlots = PROPERTY_LIMITS.adminImageUrlsMaxCount - adminImageUrls.length;
     if (remainingSlots <= 0) {
-      setError(`อัปโหลดรูปภาพลับเฉพาะ Admin ได้สูงสุด ${PROPERTY_LIMITS.adminImageUrlsMaxCount} รูปต่อประกาศ`);
+      setAdminNotice(
+        `อัปโหลดรูปเอกสารลับเฉพาะ Admin ครบสูงสุด ${PROPERTY_LIMITS.adminImageUrlsMaxCount} รูปแล้ว กรุณาลบรูปเดิมก่อน`
+      );
       return;
     }
 
-    const selectedFiles = Array.from(files).slice(0, remainingSlots);
-    const invalidFile = selectedFiles.find((f) => !f.type.startsWith('image/'));
-    if (invalidFile) {
-      setError(`ไฟล์ "${invalidFile.name}" ไม่ใช่รูปภาพ กรุณาเลือกไฟล์ JPG, PNG หรือ WebP`);
+    const validFiles = fileList.filter((f) => isLikelyImageFile(f));
+    const skippedInvalid = fileList.length - validFiles.length;
+    if (validFiles.length === 0) {
+      setAdminNotice('ไฟล์ที่เลือกไม่ใช่รูปภาพ กรุณาเลือกไฟล์ JPG, PNG หรือ WebP');
       return;
     }
+
+    const selectedFiles = validFiles.slice(0, remainingSlots);
 
     setProcessingAdminImages(true);
     try {
-      const compressed = await Promise.all(selectedFiles.map((file) => compressImageFile(file)));
-      setAdminImageUrls((prev) =>
-        [...prev, ...compressed].slice(0, PROPERTY_LIMITS.adminImageUrlsMaxCount)
+      const results = await Promise.allSettled(
+        selectedFiles.map((file) => compressImageFile(file, 45000))
       );
-      if (files.length > remainingSlots) {
-        setError(
-          `เพิ่มรูปเอกสารลับเฉพาะ Admin แล้ว ${remainingSlots} รูป (จำกัดสูงสุด ${PROPERTY_LIMITS.adminImageUrlsMaxCount} รูป)`
+      const succeeded: string[] = [];
+      const failedMessages: string[] = [];
+
+      for (const res of results) {
+        if (res.status === 'fulfilled') {
+          succeeded.push(res.value);
+        } else {
+          failedMessages.push(
+            res.reason instanceof Error
+              ? res.reason.message
+              : 'ไม่สามารถประมวลผลรูปภาพลับเฉพาะ Admin บางไฟล์ได้'
+          );
+        }
+      }
+
+      if (succeeded.length > 0) {
+        setAdminImageUrls((prev) =>
+          [...prev, ...succeeded].slice(0, PROPERTY_LIMITS.adminImageUrlsMaxCount)
         );
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'ไม่สามารถประมวลผลรูปภาพลับเฉพาะ Admin ได้');
+
+      const notices: string[] = [];
+      if (validFiles.length > remainingSlots) {
+        notices.push(
+          `เพิ่มรูปเอกสารลับได้อีก ${remainingSlots} รูป (จำกัดสูงสุด ${PROPERTY_LIMITS.adminImageUrlsMaxCount} รูป)`
+        );
+      }
+      if (skippedInvalid > 0) {
+        notices.push(`ข้ามไฟล์ที่ไม่ใช่รูปภาพ ${skippedInvalid} ไฟล์`);
+      }
+      if (failedMessages.length > 0) {
+        notices.push(failedMessages[0]);
+      }
+      if (notices.length > 0) {
+        setAdminNotice(notices.join(' · '));
+      }
     } finally {
       setProcessingAdminImages(false);
-      if (adminFileInputRef.current) {
-        adminFileInputRef.current.value = '';
-      }
     }
   }
 
@@ -413,8 +664,9 @@ export function PropertyFormModal({
     const trimmed = adminCustomUrlInput.trim();
     if (!trimmed) return;
     setError(null);
+    setAdminNotice(null);
     if (adminImageUrls.length >= PROPERTY_LIMITS.adminImageUrlsMaxCount) {
-      setError(`เพิ่มรูปเอกสารลับเฉพาะ Admin ได้สูงสุด ${PROPERTY_LIMITS.adminImageUrlsMaxCount} รูป`);
+      setAdminNotice(`เพิ่มรูปเอกสารลับเฉพาะ Admin ได้สูงสุด ${PROPERTY_LIMITS.adminImageUrlsMaxCount} รูป`);
       return;
     }
     if (adminImageUrls.includes(trimmed)) {
@@ -426,14 +678,118 @@ export function PropertyFormModal({
   }
 
   function handleRemoveAdminImage(index: number) {
+    setAdminNotice(null);
     setAdminImageUrls((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  function handleAreaSqmChange(nextValue: string) {
+    setAreaSqm(nextValue);
+    const trimmed = nextValue.trim();
+    if (trimmed === '') {
+      setLandRai('0');
+      setLandNgan('0');
+      setLandWah('0');
+      return;
+    }
+    const parsedSqm = Number(trimmed);
+    if (!Number.isFinite(parsedSqm) || parsedSqm < 0) {
+      return;
+    }
+    const { rai, ngan, wah } = splitLandSqw(parsedSqm / 4);
+    setLandRai(String(rai));
+    setLandNgan(String(ngan));
+    setLandWah(String(wah));
+  }
+
+  function handleLandChange(field: 'rai' | 'ngan' | 'wah', nextValue: string) {
+    const nextRai = field === 'rai' ? nextValue : landRai;
+    const nextNgan = field === 'ngan' ? nextValue : landNgan;
+    const nextWah = field === 'wah' ? nextValue : landWah;
+
+    if (field === 'rai') setLandRai(nextValue);
+    if (field === 'ngan') setLandNgan(nextValue);
+    if (field === 'wah') setLandWah(nextValue);
+
+    if (nextRai.trim() === '' && nextNgan.trim() === '' && nextWah.trim() === '') {
+      setAreaSqm('');
+      return;
+    }
+
+    const totalSqw = combineLandSqw(
+      Number(nextRai) || 0,
+      Number(nextNgan) || 0,
+      Number(nextWah) || 0
+    );
+    const calculatedSqm = Math.round(totalSqw * 4 * 100) / 100;
+    setAreaSqm(String(calculatedSqm));
+  }
+
+  function handleTogglePricePerRai() {
+    setEnablePricePerRai((prev) => {
+      const next = !prev;
+      if (next && pricePerRai.trim() === '') {
+        const numPrice = Number(price);
+        const totalSqw = combineLandSqw(
+          Number(landRai) || 0,
+          Number(landNgan) || 0,
+          Number(landWah) || 0
+        );
+        if (Number.isFinite(numPrice) && numPrice > 0 && totalSqw > 0) {
+          setPricePerRai(String(Math.round((numPrice / totalSqw) * 400)));
+        }
+      }
+      return next;
+    });
+  }
+
+  function handleTogglePrice() {
+    setEnablePrice((prev) => {
+      const next = !prev;
+      if (next && price.trim() === '') {
+        const numPerRai = Number(pricePerRai);
+        const totalSqw = combineLandSqw(
+          Number(landRai) || 0,
+          Number(landNgan) || 0,
+          Number(landWah) || 0
+        );
+        if (enablePricePerRai && Number.isFinite(numPerRai) && numPerRai > 0 && totalSqw > 0) {
+          setPrice(String(Math.round((numPerRai * totalSqw) / 400)));
+        }
+      }
+      return next;
+    });
+  }
+
+  function handleAutoCalcTotalPrice() {
+    const numPerRai = Number(pricePerRai);
+    const totalSqw = combineLandSqw(
+      Number(landRai) || 0,
+      Number(landNgan) || 0,
+      Number(landWah) || 0
+    );
+    if (Number.isFinite(numPerRai) && numPerRai > 0 && totalSqw > 0) {
+      setPrice(String(Math.round((numPerRai * totalSqw) / 400)));
+    }
+  }
+
+  function handleAutoCalcPricePerRai() {
+    const numPrice = Number(price);
+    const totalSqw = combineLandSqw(
+      Number(landRai) || 0,
+      Number(landNgan) || 0,
+      Number(landWah) || 0
+    );
+    if (Number.isFinite(numPrice) && numPrice > 0 && totalSqw > 0) {
+      setPricePerRai(String(Math.round((numPrice / totalSqw) * 400)));
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
 
-    const numPrice = Number(price);
+    const numPrice = enablePrice ? Number(price) : 0;
+    const numPricePerRai = enablePricePerRai ? Number(pricePerRai) : null;
     const numArea = Number(areaSqm);
     const numLand = combineLandSqw(
       Number(landRai) || 0,
@@ -449,8 +805,21 @@ export function PropertyFormModal({
       setError(`รายละเอียดโครงการต้องมีอย่างน้อย ${PROPERTY_LIMITS.descriptionMin} ตัวอักษร`);
       return;
     }
-    if (!Number.isFinite(numPrice) || numPrice <= 0) {
-      setError('กรุณาระบุราคาขายที่มากกว่า 0 บาท');
+    if (
+      enablePrice &&
+      (!Number.isFinite(numPrice) || numPrice <= 0 || numPrice > PROPERTY_LIMITS.priceMax)
+    ) {
+      setError('กรุณาระบุราคาขายที่มากกว่า 0 บาท หรือปิดสวิตช์ช่องนี้');
+      return;
+    }
+    if (
+      enablePricePerRai &&
+      (numPricePerRai === null ||
+        !Number.isFinite(numPricePerRai) ||
+        numPricePerRai <= 0 ||
+        numPricePerRai > PROPERTY_LIMITS.priceMax)
+    ) {
+      setError('กรุณาระบุราคาขายต่อไร่ที่มากกว่า 0 บาท หรือปิดสวิตช์ช่องนี้');
       return;
     }
     if (!Number.isFinite(numArea) || numArea <= 0) {
@@ -466,14 +835,6 @@ export function PropertyFormModal({
       return;
     }
 
-    const totalImageBytes =
-      imageUrls.reduce((sum, u) => sum + u.length, 0) +
-      deedImageUrls.reduce((sum, u) => sum + u.length, 0);
-    if (totalImageBytes > 860000) {
-      setError('ขนาดรวมของรูปภาพทั้งหมด (รวมรูปโฉนดที่ดิน) เกินขีดจำกัดฐานข้อมูล กรุณาลดจำนวนหรือใช้ลิงก์ URL รูปภาพ');
-      return;
-    }
-
     if (isAdmin) {
       if (ownerContactName.trim().length < PROPERTY_LIMITS.ownerContactNameMin) {
         setError('กรุณาระบุชื่อเจ้าของ หรือ ผู้แนะนำ (ช่องข้อมูลสำหรับ Admin)');
@@ -481,11 +842,6 @@ export function PropertyFormModal({
       }
       if (ownerContactPhone.trim().length < PROPERTY_LIMITS.ownerContactPhoneMin) {
         setError('กรุณาระบุเบอร์โทรเจ้าของ หรือ ผู้แนะนำ ให้ถูกต้อง (อย่างน้อย 8 หลัก)');
-        return;
-      }
-      const totalAdminBytes = adminImageUrls.reduce((sum, u) => sum + u.length, 0);
-      if (totalAdminBytes > 650000) {
-        setError('ขนาดรวมของรูปภาพลับเฉพาะ Admin เกินขีดจำกัดฐานข้อมูล กรุณาลดจำนวนรูปหรือใช้ลิงก์ URL');
         return;
       }
     }
@@ -498,6 +854,50 @@ export function PropertyFormModal({
 
     setSubmitting(true);
     try {
+      // Automatically fit base64 images cleanly inside Firestore's 1MB per-document budget
+      let finalDeedImageUrls = await fitImageListToBudget(deedImageUrls, 820000, false);
+      const deedBytesInMainDoc = deedPublic
+        ? finalDeedImageUrls.reduce((sum, u) => sum + u.length, 0)
+        : 0;
+      const galleryBudget = Math.max(240000, 840000 - deedBytesInMainDoc);
+      let finalImageUrls = await fitImageListToBudget(imageUrls, galleryBudget, true);
+
+      // If both gallery + public deeds are very full, rebalance both lists together
+      const combinedMainBytes =
+        finalImageUrls.reduce((sum, u) => sum + u.length, 0) +
+        (finalImageUrls[0]?.length ?? 0) +
+        (deedPublic ? finalDeedImageUrls.reduce((sum, u) => sum + u.length, 0) : 0);
+
+      if (combinedMainBytes > 860000 && deedPublic && finalDeedImageUrls.length > 0) {
+        const halfDeedBudget = Math.min(260000, Math.floor(840000 * 0.3));
+        finalDeedImageUrls = await fitImageListToBudget(finalDeedImageUrls, halfDeedBudget, false);
+        const updatedDeedBytes = finalDeedImageUrls.reduce((sum, u) => sum + u.length, 0);
+        finalImageUrls = await fitImageListToBudget(
+          finalImageUrls,
+          Math.max(240000, 840000 - updatedDeedBytes),
+          true
+        );
+      }
+
+      const finalMainBytes =
+        finalImageUrls.reduce((sum, u) => sum + u.length, 0) +
+        (finalImageUrls[0]?.length ?? 0) +
+        (deedPublic ? finalDeedImageUrls.reduce((sum, u) => sum + u.length, 0) : 0);
+      if (finalMainBytes > 920000) {
+        setError('ขนาดรวมของรูปภาพทั้งหมดยังเกินขีดจำกัดฐานข้อมูล กรุณาลดจำนวนรูปบางส่วนหรือใช้ลิงก์ URL รูปภาพ');
+        return;
+      }
+
+      let finalAdminImageUrls = adminImageUrls;
+      if (isAdmin && adminImageUrls.length > 0) {
+        finalAdminImageUrls = await fitImageListToBudget(adminImageUrls, 820000, false);
+        const totalAdminBytes = finalAdminImageUrls.reduce((sum, u) => sum + u.length, 0);
+        if (totalAdminBytes > 900000) {
+          setError('ขนาดรวมของรูปภาพลับเฉพาะ Admin เกินขีดจำกัดฐานข้อมูล กรุณาลดจำนวนรูปหรือใช้ลิงก์ URL');
+          return;
+        }
+      }
+
       await onSave(
         {
           title: title.trim(),
@@ -507,6 +907,7 @@ export function PropertyFormModal({
           status,
           visibility,
           price: numPrice,
+          pricePerRai: enablePricePerRai ? numPricePerRai : null,
           areaSqm: numArea,
           landSqw: numLand,
           bedrooms: Number(bedrooms) || 0,
@@ -517,15 +918,15 @@ export function PropertyFormModal({
           addressSummary: addressSummary.trim(),
           latitude,
           longitude,
-          imageUrls,
-          deedImageUrls,
+          imageUrls: finalImageUrls,
+          deedImageUrls: finalDeedImageUrls,
           deedPublic,
           ...(isAdmin
             ? {
                 ownerContactName: ownerContactName.trim(),
                 ownerContactPhone: ownerContactPhone.trim(),
                 adminNotes: adminNotes.trim(),
-                adminImageUrls,
+                adminImageUrls: finalAdminImageUrls,
               }
             : {}),
           description: description.trim(),
@@ -684,7 +1085,7 @@ export function PropertyFormModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-zinc-800 mb-1">ประเภท</label>
                 <select
@@ -713,17 +1114,136 @@ export function PropertyFormModal({
                   ))}
                 </select>
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-zinc-800 mb-1">ราคาขาย (บาท) *</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-zinc-800">
+                    ราคาขาย (บาท){enablePrice ? ' *' : ''}
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-zinc-600">
+                      {enablePrice ? 'เปิด' : 'ปิด'}
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enablePrice}
+                      aria-label="เปิดหรือปิดช่องราคาขาย"
+                      onClick={handleTogglePrice}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        enablePrice ? 'bg-[#1B4332]' : 'bg-stone-300'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                          enablePrice ? 'translate-x-5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
                 <input
                   type="number"
-                  required
+                  required={enablePrice}
+                  disabled={!enablePrice}
                   min={1}
                   max={PROPERTY_LIMITS.priceMax}
-                  value={price}
+                  placeholder={enablePrice ? 'ระบุราคาขายรวม (บาท)' : 'ปิดใช้งานช่องราคาขาย'}
+                  value={enablePrice ? price : ''}
                   onChange={(e) => setPrice(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white/60 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 tabular-nums focus:outline-none focus:bg-white/85 focus:border-[#1B4332]/70 transition-colors"
+                  className={`w-full px-3 py-2 text-sm backdrop-blur-md border border-white/80 rounded-xl tabular-nums focus:outline-none transition-colors ${
+                    enablePrice
+                      ? 'bg-white/60 text-zinc-900 placeholder:text-zinc-500 focus:bg-white/85 focus:border-[#1B4332]/70'
+                      : 'bg-white/30 text-zinc-400 placeholder:text-zinc-400 cursor-not-allowed'
+                  }`}
                 />
+                {enablePrice &&
+                  enablePricePerRai &&
+                  combineLandSqw(
+                    Number(landRai) || 0,
+                    Number(landNgan) || 0,
+                    Number(landWah) || 0
+                  ) > 0 &&
+                  Number(pricePerRai) > 0 && (
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-zinc-600">แสดงราคาขายรวมในหน้าประกาศ</span>
+                      <button
+                        type="button"
+                        onClick={handleAutoCalcTotalPrice}
+                        className="text-[11px] font-medium text-[#1B4332] hover:underline cursor-pointer"
+                      >
+                        คำนวณจากราคาต่อไร่
+                      </button>
+                    </div>
+                  )}
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-zinc-800">
+                    ราคาขายต่อไร่ (บาท){enablePricePerRai ? ' *' : ''}
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-zinc-600">
+                      {enablePricePerRai ? 'เปิด' : 'ปิด'}
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enablePricePerRai}
+                      aria-label="เปิดหรือปิดช่องราคาขายต่อไร่"
+                      onClick={handleTogglePricePerRai}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        enablePricePerRai ? 'bg-[#1B4332]' : 'bg-stone-300'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                          enablePricePerRai ? 'translate-x-5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="number"
+                  required={enablePricePerRai}
+                  disabled={!enablePricePerRai}
+                  min={1}
+                  max={PROPERTY_LIMITS.priceMax}
+                  placeholder={
+                    enablePricePerRai ? 'ระบุราคาขายต่อไร่ (บาท)' : 'ปิดใช้งานช่องราคาขายต่อไร่'
+                  }
+                  value={enablePricePerRai ? pricePerRai : ''}
+                  onChange={(e) => setPricePerRai(e.target.value)}
+                  className={`w-full px-3 py-2 text-sm backdrop-blur-md border border-white/80 rounded-xl tabular-nums focus:outline-none transition-colors ${
+                    enablePricePerRai
+                      ? 'bg-white/60 text-zinc-900 placeholder:text-zinc-500 focus:bg-white/85 focus:border-[#1B4332]/70'
+                      : 'bg-white/30 text-zinc-400 placeholder:text-zinc-400 cursor-not-allowed'
+                  }`}
+                />
+                {enablePricePerRai &&
+                  enablePrice &&
+                  combineLandSqw(
+                    Number(landRai) || 0,
+                    Number(landNgan) || 0,
+                    Number(landWah) || 0
+                  ) > 0 &&
+                  Number(price) > 0 && (
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-zinc-600">
+                        แสดงราคาขายต่อไร่ในหน้าประกาศ
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleAutoCalcPricePerRai}
+                        className="text-[11px] font-medium text-[#1B4332] hover:underline cursor-pointer"
+                      >
+                        คำนวณจากราคารวม
+                      </button>
+                    </div>
+                  )}
               </div>
             </div>
 
@@ -735,10 +1255,11 @@ export function PropertyFormModal({
                 <input
                   type="number"
                   required
-                  min={1}
+                  min={0.01}
+                  step="any"
                   max={PROPERTY_LIMITS.areaMax}
                   value={areaSqm}
-                  onChange={(e) => setAreaSqm(e.target.value)}
+                  onChange={(e) => handleAreaSqmChange(e.target.value)}
                   className="w-full px-3 py-2 text-sm bg-white/60 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 tabular-nums focus:outline-none focus:bg-white/85 focus:border-[#1B4332]/70 transition-colors"
                 />
               </div>
@@ -751,11 +1272,11 @@ export function PropertyFormModal({
                     <input
                       type="number"
                       min={0}
-                      step={1}
+                      step="any"
                       aria-label="จำนวนไร่"
                       placeholder="1"
                       value={landRai}
-                      onChange={(e) => setLandRai(e.target.value)}
+                      onChange={(e) => handleLandChange('rai', e.target.value)}
                       className="w-full pl-3 pr-10 py-2 text-sm bg-white/60 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 tabular-nums focus:outline-none focus:bg-white/85 focus:border-[#1B4332]/70 transition-colors"
                     />
                     <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-600">
@@ -766,11 +1287,11 @@ export function PropertyFormModal({
                     <input
                       type="number"
                       min={0}
-                      step={1}
+                      step="any"
                       aria-label="จำนวนงาน"
                       placeholder="1"
                       value={landNgan}
-                      onChange={(e) => setLandNgan(e.target.value)}
+                      onChange={(e) => handleLandChange('ngan', e.target.value)}
                       className="w-full pl-3 pr-11 py-2 text-sm bg-white/60 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 tabular-nums focus:outline-none focus:bg-white/85 focus:border-[#1B4332]/70 transition-colors"
                     />
                     <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-600">
@@ -785,7 +1306,7 @@ export function PropertyFormModal({
                       aria-label="จำนวนตารางวา"
                       placeholder="10"
                       value={landWah}
-                      onChange={(e) => setLandWah(e.target.value)}
+                      onChange={(e) => handleLandChange('wah', e.target.value)}
                       className="w-full pl-3 pr-12 py-2 text-sm bg-white/60 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 tabular-nums focus:outline-none focus:bg-white/85 focus:border-[#1B4332]/70 transition-colors"
                     />
                     <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-600">
@@ -794,7 +1315,7 @@ export function PropertyFormModal({
                   </div>
                 </div>
                 <p className="mt-1 text-[11px] text-zinc-600 tabular-nums">
-                  ตัวอย่าง: 1 ไร่ 1 งาน 10 ตร.ว. · รวม{' '}
+                  คำนวณอัตโนมัติ (1 ไร่ = 1,600 ตร.ม.) · รวม{' '}
                   {combineLandSqw(
                     Number(landRai) || 0,
                     Number(landNgan) || 0,
@@ -950,7 +1471,23 @@ export function PropertyFormModal({
               )}
 
               {/* File Upload Dropzone */}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(e) => void handleFilesSelected(e.target.files)}
+                className="hidden"
+              />
               <div
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setIsDragging(true);
@@ -968,14 +1505,6 @@ export function PropertyFormModal({
                     : 'border-teal-800/25 bg-white/52 backdrop-blur-md hover:border-[#1B4332] hover:bg-white/75'
                 }`}
               >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={(e) => void handleFilesSelected(e.target.files)}
-                  className="hidden"
-                />
                 <div className="flex flex-col items-center gap-1.5">
                   <Upload className="w-5 h-5 text-[#1B4332]" />
                   <p className="text-xs font-medium text-zinc-800">
@@ -988,6 +1517,12 @@ export function PropertyFormModal({
                   </p>
                 </div>
               </div>
+
+              {galleryNotice && (
+                <p className="text-xs text-amber-900 bg-amber-50/85 border border-amber-200/90 rounded-xl px-3 py-2">
+                  {galleryNotice}
+                </p>
+              )}
 
               {/* Architectural Preset Picker */}
               <div className="space-y-1.5">
@@ -1140,7 +1675,23 @@ export function PropertyFormModal({
                 </div>
               )}
 
+              <input
+                ref={deedFileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(e) => void handleDeedFilesSelected(e.target.files)}
+                className="hidden"
+              />
               <div
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    deedFileInputRef.current?.click();
+                  }
+                }}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setIsDraggingDeed(true);
@@ -1158,14 +1709,6 @@ export function PropertyFormModal({
                     : 'border-teal-800/25 bg-white/52 backdrop-blur-md hover:border-[#1B4332] hover:bg-white/75'
                 }`}
               >
-                <input
-                  ref={deedFileInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={(e) => void handleDeedFilesSelected(e.target.files)}
-                  className="hidden"
-                />
                 <div className="flex flex-col items-center gap-1.5">
                   <Upload className="w-5 h-5 text-[#1B4332]" />
                   <p className="text-xs font-medium text-zinc-800">
@@ -1178,6 +1721,12 @@ export function PropertyFormModal({
                   </p>
                 </div>
               </div>
+
+              {deedNotice && (
+                <p className="text-xs text-amber-900 bg-amber-50/85 border border-amber-200/90 rounded-xl px-3 py-2">
+                  {deedNotice}
+                </p>
+              )}
 
               <div className="flex items-center gap-2">
                 <input
@@ -1349,7 +1898,23 @@ export function PropertyFormModal({
                     </div>
                   )}
 
+                  <input
+                    ref={adminFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={(e) => void handleAdminFilesSelected(e.target.files)}
+                    className="hidden"
+                  />
                   <div
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        adminFileInputRef.current?.click();
+                      }
+                    }}
                     onDragOver={(e) => {
                       e.preventDefault();
                       setIsDraggingAdmin(true);
@@ -1367,14 +1932,6 @@ export function PropertyFormModal({
                         : 'border-amber-300/80 bg-white/60 backdrop-blur-md hover:border-[#8C6D46] hover:bg-white/80'
                     }`}
                   >
-                    <input
-                      ref={adminFileInputRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      onChange={(e) => void handleAdminFilesSelected(e.target.files)}
-                      className="hidden"
-                    />
                     <div className="flex items-center justify-center gap-2 text-xs text-zinc-700">
                       <Upload className="w-4 h-4 text-[#8C6D46]" />
                       <span>
@@ -1384,6 +1941,12 @@ export function PropertyFormModal({
                       </span>
                     </div>
                   </div>
+
+                  {adminNotice && (
+                    <p className="text-xs text-amber-900 bg-amber-50/85 border border-amber-200/90 rounded-xl px-3 py-2">
+                      {adminNotice}
+                    </p>
+                  )}
 
                   <div className="flex items-center gap-2">
                     <input

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { Building2, FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
+import { Building2, Download, FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
 import { AdminRolesView } from './components/AdminRolesView';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { GoogleSheetsModal } from './components/GoogleSheetsModal';
+import { GoogleSheetsModal, type GoogleSheetsModalMode } from './components/GoogleSheetsModal';
 import { HeroSection } from './components/HeroSection';
 import { InquiriesAndProfileView } from './components/InquiriesAndProfileView';
 import { BRAND_LOGO_URL, Navbar, type AppView } from './components/Navbar';
@@ -45,6 +45,7 @@ function ModPropertyApp() {
     isSeeding,
     seedStarterCatalog,
     createProperty,
+    createPropertyWithCode,
     updateProperty,
     updatePropertyLocation,
     updatePropertyStatus,
@@ -75,7 +76,14 @@ function ModPropertyApp() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingProperty, setEditingProperty] = useState<PropertyListing | null>(null);
   const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
+  const [sheetsModalMode, setSheetsModalMode] = useState<GoogleSheetsModalMode>('overview');
   const [isSheetsLinked, setIsSheetsLinked] = useState(false);
+
+  function openGoogleSheets(mode: GoogleSheetsModalMode = 'overview') {
+    if (!isAdmin) return;
+    setSheetsModalMode(mode);
+    setSheetsModalOpen(true);
+  }
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -214,10 +222,8 @@ function ModPropertyApp() {
           setEditingProperty(null);
           setFormOpen(true);
         }}
-        onOpenGoogleSheets={() => {
-          if (!isAdmin) return;
-          setSheetsModalOpen(true);
-        }}
+        onOpenGoogleSheets={() => openGoogleSheets('overview')}
+        onOpenImportGoogleSheets={() => openGoogleSheets('import')}
         isSheetsLinked={isSheetsLinked}
         favoritesCount={favorites.length}
         pendingInquiriesCount={pendingInquiriesCount}
@@ -349,14 +355,24 @@ function ModPropertyApp() {
                   )}
 
                   {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => setSheetsModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl ios-glass-subtle text-zinc-900 hover:bg-white/80 whitespace-nowrap transition-colors cursor-pointer"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F9D58] shrink-0" />
-                      <span>เชื่อมโยง Google Sheets</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openGoogleSheets('overview')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl ios-glass-subtle text-zinc-900 hover:bg-white/80 whitespace-nowrap transition-colors cursor-pointer"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F9D58] shrink-0" />
+                        <span>เชื่อมโยง Google Sheets</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openGoogleSheets('import')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl bg-teal-800 hover:bg-teal-900 text-white shadow-sm whitespace-nowrap transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 shrink-0" />
+                        <span>นำเข้าประกาศใหม่จาก Google Sheets</span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -568,7 +584,7 @@ function ModPropertyApp() {
                         </h3>
                         <div className="pt-2 border-t border-stone-100 flex items-center justify-between">
                           <span className="text-base font-semibold tabular-nums text-zinc-900">
-                            {formatTHB(fav.propertyPrice)}
+                            {fav.propertyPrice > 0 ? formatTHB(fav.propertyPrice) : 'สอบถามราคา'}
                           </span>
                           <button
                             type="button"
@@ -726,9 +742,17 @@ function ModPropertyApp() {
       {isAdmin && (
         <GoogleSheetsModal
           isOpen={sheetsModalOpen}
+          initialMode={sheetsModalMode}
           onClose={() => setSheetsModalOpen(false)}
           allProperties={properties}
           filteredProperties={filteredProperties}
+          inquiries={sellerInquiries}
+          loadAdminProjectSecret={getAdminProjectSecret}
+          onImportProperty={createPropertyWithCode}
+          onOpenImportedProperty={(propertyId) => {
+            setSheetsModalOpen(false);
+            setSelectedPropertyId(propertyId);
+          }}
           onLinkedStateChange={setIsSheetsLinked}
         />
       )}
