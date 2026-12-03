@@ -624,7 +624,7 @@ export function PropertyDetailModal({
               <div>
                 <p className="text-xs text-zinc-500">พื้นที่ใช้สอย</p>
                 <p className="mt-0.5 text-base font-semibold tabular-nums text-zinc-900">
-                  {property.areaSqm.toLocaleString('th-TH')} ตร.ม.
+                  {property.areaSqm > 0 ? `${property.areaSqm.toLocaleString('th-TH')} ตร.ม.` : 'ไม่ระบุ'}
                 </p>
               </div>
               <div>

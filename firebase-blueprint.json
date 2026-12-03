@@ -154,7 +154,7 @@
         },
         "areaSqm": {
           "type": "number",
-          "description": "Usable interior area in square meters."
+          "description": "Usable interior area in square meters (0 is allowed when bedrooms > 0)."
         },
         "landSqw": {
           "type": "number",

@@ -1,6 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { Building2, Download, FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
+import {
+  Building2,
+  Check,
+  CheckSquare,
+  Download,
+  FileSpreadsheet,
+  Loader2,
+  Minus,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { AdminRolesView } from './components/AdminRolesView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GoogleSheetsModal, type GoogleSheetsModalMode } from './components/GoogleSheetsModal';
@@ -15,8 +26,10 @@ import { FirebaseProvider, useFirebase } from './contexts/FirebaseContext';
 import { useModPropertyData, type PropertyFormInput } from './hooks/useModPropertyData';
 import {
   formatTHB,
+  PROPERTY_STATUS_LABELS,
   PROPERTY_TYPE_LABELS,
   type PropertyListing,
+  type PropertyStatus,
   type PropertyType,
 } from './types/property';
 import { getGoogleMapsApiKey } from './utils/mapsQuota';
@@ -49,6 +62,7 @@ function ModPropertyApp() {
     updateProperty,
     updatePropertyLocation,
     updatePropertyStatus,
+    bulkUpdatePropertyStatus,
     updatePropertyVisibility,
     updateDeedPublic,
     getPrivateDeedImages,
@@ -79,11 +93,49 @@ function ModPropertyApp() {
   const [sheetsModalMode, setSheetsModalMode] = useState<GoogleSheetsModalMode>('overview');
   const [isSheetsLinked, setIsSheetsLinked] = useState(false);
 
+  // Admin catalog bulk status selection state
+  const [bulkSelectMode, setBulkSelectMode] = useState(false);
+  const [selectedBulkIds, setSelectedBulkIds] = useState<Set<string>>(() => new Set());
+  const [bulkUpdatingStatus, setBulkUpdatingStatus] = useState<PropertyStatus | null>(null);
+  const [bulkNotice, setBulkNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
   function openGoogleSheets(mode: GoogleSheetsModalMode = 'overview') {
     if (!isAdmin) return;
     setSheetsModalMode(mode);
     setSheetsModalOpen(true);
   }
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setBulkSelectMode(false);
+      setSelectedBulkIds((prev) => (prev.size === 0 ? prev : new Set()));
+      setBulkNotice(null);
+      return;
+    }
+    const existingIds = new Set(properties.map((p) => p.id));
+    setSelectedBulkIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (existingIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [isAdmin, properties]);
+
+  useEffect(() => {
+    if (!bulkNotice || bulkNotice.type !== 'success') return;
+    const timer = window.setTimeout(() => setBulkNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [bulkNotice]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -193,6 +245,79 @@ function ModPropertyApp() {
     } else {
       const newId = await createProperty(input);
       setSelectedPropertyId(newId);
+    }
+  }
+
+  const visibleFilteredIds = useMemo(
+    () => filteredProperties.map((p) => p.id),
+    [filteredProperties]
+  );
+
+  const selectedVisibleCount = useMemo(
+    () => visibleFilteredIds.filter((id) => selectedBulkIds.has(id)).length,
+    [visibleFilteredIds, selectedBulkIds]
+  );
+
+  const allVisibleSelected =
+    visibleFilteredIds.length > 0 && selectedVisibleCount === visibleFilteredIds.length;
+  const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
+
+  function handleToggleBulkSelect(propertyId: string) {
+    if (!isAdmin) return;
+    setBulkNotice(null);
+    setSelectedBulkIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(propertyId)) {
+        next.delete(propertyId);
+      } else {
+        next.add(propertyId);
+      }
+      return next;
+    });
+  }
+
+  function handleToggleSelectAllVisible() {
+    if (!isAdmin) return;
+    setBulkNotice(null);
+    setSelectedBulkIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const id of visibleFilteredIds) next.delete(id);
+      } else {
+        for (const id of visibleFilteredIds) next.add(id);
+      }
+      return next;
+    });
+  }
+
+  function handleExitBulkMode() {
+    setBulkSelectMode(false);
+    setSelectedBulkIds(new Set());
+  }
+
+  async function handleBulkStatusChange(targetStatus: PropertyStatus) {
+    if (!isAdmin || selectedBulkIds.size === 0 || bulkUpdatingStatus) return;
+    const ids = Array.from(selectedBulkIds);
+    setBulkUpdatingStatus(targetStatus);
+    setBulkNotice(null);
+    try {
+      const updatedCount = await bulkUpdatePropertyStatus(ids, targetStatus);
+      setSelectedBulkIds(new Set());
+      setBulkSelectMode(false);
+      setBulkNotice({
+        type: 'success',
+        message: `อัปเดตสถานะ ${updatedCount} รายการเป็น "${PROPERTY_STATUS_LABELS[targetStatus]}" เรียบร้อยแล้ว`,
+      });
+    } catch (err) {
+      setBulkNotice({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'ไม่สามารถอัปเดตสถานะหลายรายการได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง',
+      });
+    } finally {
+      setBulkUpdatingStatus(null);
     }
   }
 
@@ -358,6 +483,29 @@ function ModPropertyApp() {
                     <>
                       <button
                         type="button"
+                        onClick={() => {
+                          setBulkNotice(null);
+                          if (bulkSelectMode) {
+                            handleExitBulkMode();
+                          } else {
+                            setBulkSelectMode(true);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl border whitespace-nowrap transition-colors cursor-pointer ${
+                          bulkSelectMode || selectedBulkIds.size > 0
+                            ? 'bg-[#1B4332] text-white border-[#1B4332] shadow-sm'
+                            : 'ios-glass-subtle text-zinc-900 border-white/80 hover:bg-white/80'
+                        }`}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {selectedBulkIds.size > 0
+                            ? `เลือกหลายรายการ (${selectedBulkIds.size})`
+                            : 'เลือกหลายรายการ'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openGoogleSheets('overview')}
                         className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl ios-glass-subtle text-zinc-900 hover:bg-white/80 whitespace-nowrap transition-colors cursor-pointer"
                       >
@@ -376,6 +524,136 @@ function ModPropertyApp() {
                   )}
                 </div>
               </div>
+
+              {/* Admin Bulk Action Bar & Status Feedback */}
+              {isAdmin && bulkNotice && (
+                <div
+                  role="status"
+                  className={`flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border text-xs font-medium backdrop-blur-md ${
+                    bulkNotice.type === 'success'
+                      ? 'bg-emerald-50/90 border-emerald-200 text-[#1B4332]'
+                      : 'bg-red-50/90 border-red-200 text-red-800'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    {bulkNotice.type === 'success' && (
+                      <Check className="w-4 h-4 text-[#0F9D58] shrink-0" />
+                    )}
+                    <span>{bulkNotice.message}</span>
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="ปิดข้อความแจ้งเตือน"
+                    onClick={() => setBulkNotice(null)}
+                    className="p-1 rounded-lg hover:bg-black/5 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {isAdmin && (bulkSelectMode || selectedBulkIds.size > 0) && (
+                <div className="sticky top-[74px] z-30 ios-glass-panel border border-[#1B4332]/25 rounded-2xl px-4 py-3 shadow-[0_14px_34px_-14px_rgba(12,48,40,0.28)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={visibleFilteredIds.length === 0 || Boolean(bulkUpdatingStatus)}
+                      onClick={handleToggleSelectAllVisible}
+                      className="inline-flex items-center gap-2 text-xs font-medium text-zinc-900 hover:text-[#1B4332] cursor-pointer disabled:opacity-50"
+                    >
+                      <span
+                        className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
+                          allVisibleSelected || someVisibleSelected
+                            ? 'bg-[#1B4332] border-[#1B4332] text-white'
+                            : 'bg-white border-zinc-300 text-transparent'
+                        }`}
+                      >
+                        {allVisibleSelected ? (
+                          <Check className="w-3.5 h-3.5 stroke-[2.75]" />
+                        ) : someVisibleSelected ? (
+                          <Minus className="w-3.5 h-3.5 stroke-[2.75]" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                      </span>
+                      <span>
+                        {allVisibleSelected
+                          ? `ยกเลิกเลือกทั้งหมด (${visibleFilteredIds.length})`
+                          : `เลือกทั้งหมดในหน้านี้ (${visibleFilteredIds.length})`}
+                      </span>
+                    </button>
+
+                    <span className="text-xs text-zinc-600 tabular-nums">
+                      เลือกแล้ว{' '}
+                      <strong className="text-zinc-900">{selectedBulkIds.size}</strong> รายการ
+                    </span>
+
+                    {selectedBulkIds.size > 0 && (
+                      <button
+                        type="button"
+                        disabled={Boolean(bulkUpdatingStatus)}
+                        onClick={() => setSelectedBulkIds(new Set())}
+                        className="text-xs font-medium text-zinc-600 hover:text-zinc-900 underline underline-offset-2 cursor-pointer disabled:opacity-50"
+                      >
+                        ล้างที่เลือก
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-medium text-zinc-700 mr-0.5">
+                      เปลี่ยนสถานะเป็น:
+                    </span>
+                    {(
+                      [
+                        {
+                          status: 'available' as PropertyStatus,
+                          label: PROPERTY_STATUS_LABELS.available,
+                          activeClass:
+                            'bg-[#1B4332] hover:bg-[#143326] text-white border-[#1B4332]',
+                        },
+                        {
+                          status: 'reserved' as PropertyStatus,
+                          label: PROPERTY_STATUS_LABELS.reserved,
+                          activeClass:
+                            'bg-amber-700 hover:bg-amber-800 text-white border-amber-700',
+                        },
+                        {
+                          status: 'sold' as PropertyStatus,
+                          label: PROPERTY_STATUS_LABELS.sold,
+                          activeClass:
+                            'bg-zinc-900 hover:bg-zinc-800 text-white border-zinc-900',
+                        },
+                      ] as const
+                    ).map((item) => {
+                      const isRunning = bulkUpdatingStatus === item.status;
+                      return (
+                        <button
+                          key={item.status}
+                          type="button"
+                          disabled={selectedBulkIds.size === 0 || Boolean(bulkUpdatingStatus)}
+                          onClick={() => void handleBulkStatusChange(item.status)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border shadow-2xs transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${item.activeClass}`}
+                        >
+                          {isRunning && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      aria-label="ออกจากโหมดเลือกหลายรายการ"
+                      disabled={Boolean(bulkUpdatingStatus)}
+                      onClick={handleExitBulkMode}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:text-zinc-900 bg-white/75 hover:bg-white border border-white/90 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>ปิด</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {loadingProperties || isSeeding ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
@@ -460,6 +738,10 @@ function ModPropertyApp() {
                       isFavorited={favoriteIds.has(property.id)}
                       onSelect={(p) => setSelectedPropertyId(p.id)}
                       onToggleFavorite={(p) => void handleFavoriteClick(p)}
+                      selectable={isAdmin}
+                      bulkSelectMode={bulkSelectMode}
+                      isSelected={selectedBulkIds.has(property.id)}
+                      onToggleSelect={handleToggleBulkSelect}
                     />
                   ))}
                 </div>

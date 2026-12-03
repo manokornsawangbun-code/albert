@@ -157,7 +157,7 @@ export function buildPropertySheetRows(
       p.visibility === 'public' ? 'เปิดแสดงผล' : 'ซ่อนประกาศ',
       p.price > 0 ? p.price : '',
       typeof p.pricePerRai === 'number' && p.pricePerRai > 0 ? p.pricePerRai : '',
-      p.areaSqm,
+      p.areaSqm > 0 ? p.areaSqm : '',
       formatThaiLandArea(p.landSqw),
       p.landSqw,
       p.bedrooms,
@@ -952,12 +952,16 @@ export function scanNewPropertiesFromSheetRows(
     landSqw = Math.min(Math.max(0, Math.round(landSqw * 100) / 100), PROPERTY_LIMITS.areaMax);
 
     let areaSqm = parseNumericCell(getCell(row, colAreaSqm));
-    if (areaSqm <= 0 && landSqw > 0) {
+    if (areaSqm <= 0 && landSqw > 0 && bedrooms <= 0) {
       areaSqm = Math.round(landSqw * 4 * 100) / 100;
     }
     if (areaSqm <= 0) {
-      areaSqm = 100;
-      warnings.push('ไม่พบพื้นที่ใช้สอย จึงตั้งค่าเริ่มต้น 100 ตร.ม. (แก้ไขภายหลังได้)');
+      if (bedrooms > 0) {
+        areaSqm = 0;
+      } else {
+        areaSqm = 100;
+        warnings.push('ไม่พบพื้นที่ใช้สอย จึงตั้งค่าเริ่มต้น 100 ตร.ม. (แก้ไขภายหลังได้)');
+      }
     } else {
       areaSqm = Math.min(Math.max(0.01, Math.round(areaSqm * 100) / 100), PROPERTY_LIMITS.areaMax);
     }
@@ -1010,7 +1014,13 @@ export function scanNewPropertiesFromSheetRows(
           ? ` ทำเล${district !== 'ไม่ระบุ' ? ` ${district}` : ''}${province !== 'ไม่ระบุ' ? ` ${province}` : ''}`
           : '';
       const addrPart = addressSummary ? ` (${addressSummary})` : '';
-      description = `${PROPERTY_TYPE_LABELS[propertyType]} "${title || 'โครงการใหม่'}"${locSummary}${addrPart} พื้นที่ใช้สอย ${areaSqm.toLocaleString('th-TH')} ตร.ม.${landSummary} นำเข้าข้อมูลจาก Google Sheets`.slice(
+      const areaPart =
+        areaSqm > 0
+          ? ` พื้นที่ใช้สอย ${areaSqm.toLocaleString('th-TH')} ตร.ม.`
+          : bedrooms > 0
+          ? ` ${bedrooms} ห้องนอน`
+          : '';
+      description = `${PROPERTY_TYPE_LABELS[propertyType]} "${title || 'โครงการใหม่'}"${locSummary}${addrPart}${areaPart}${landSummary} นำเข้าข้อมูลจาก Google Sheets`.slice(
         0,
         PROPERTY_LIMITS.descriptionMax
       );

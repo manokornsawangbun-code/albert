@@ -274,7 +274,7 @@ export function PropertyFormModal({
         typeof editingProperty.pricePerRai === 'number' && editingProperty.pricePerRai > 0;
       setEnablePricePerRai(hasPerRai);
       setPricePerRai(hasPerRai ? String(editingProperty.pricePerRai) : '');
-      setAreaSqm(String(editingProperty.areaSqm));
+      setAreaSqm(editingProperty.areaSqm > 0 ? String(editingProperty.areaSqm) : '');
       const landParts = splitLandSqw(editingProperty.landSqw);
       setLandRai(String(landParts.rai));
       setLandNgan(String(landParts.ngan));
@@ -686,9 +686,11 @@ export function PropertyFormModal({
     setAreaSqm(nextValue);
     const trimmed = nextValue.trim();
     if (trimmed === '') {
-      setLandRai('0');
-      setLandNgan('0');
-      setLandWah('0');
+      if ((Number(bedrooms) || 0) <= 0) {
+        setLandRai('0');
+        setLandNgan('0');
+        setLandWah('0');
+      }
       return;
     }
     const parsedSqm = Number(trimmed);
@@ -790,7 +792,9 @@ export function PropertyFormModal({
 
     const numPrice = enablePrice ? Number(price) : 0;
     const numPricePerRai = enablePricePerRai ? Number(pricePerRai) : null;
-    const numArea = Number(areaSqm);
+    const numBedrooms = Math.max(0, Math.round(Number(bedrooms) || 0));
+    const trimmedArea = areaSqm.trim();
+    const numArea = trimmedArea === '' ? 0 : Number(trimmedArea);
     const numLand = combineLandSqw(
       Number(landRai) || 0,
       Number(landNgan) || 0,
@@ -822,8 +826,12 @@ export function PropertyFormModal({
       setError('กรุณาระบุราคาขายต่อไร่ที่มากกว่า 0 บาท หรือปิดสวิตช์ช่องนี้');
       return;
     }
-    if (!Number.isFinite(numArea) || numArea <= 0) {
-      setError('กรุณาระบุพื้นที่ใช้สอยที่มากกว่า 0 ตร.ม.');
+    if (!Number.isFinite(numArea) || numArea < 0 || numArea > PROPERTY_LIMITS.areaMax) {
+      setError(`กรุณาระบุพื้นที่ใช้สอยให้ถูกต้อง (ไม่เกิน ${PROPERTY_LIMITS.areaMax.toLocaleString('th-TH')} ตร.ม.)`);
+      return;
+    }
+    if (numArea <= 0 && numBedrooms <= 0) {
+      setError('กรุณาระบุพื้นที่ใช้สอยที่มากกว่า 0 ตร.ม. หรือระบุจำนวนห้องนอนอย่างน้อย 1 ห้อง');
       return;
     }
     if (!Number.isFinite(numLand) || numLand > PROPERTY_LIMITS.areaMax) {
@@ -908,9 +916,9 @@ export function PropertyFormModal({
           visibility,
           price: numPrice,
           pricePerRai: enablePricePerRai ? numPricePerRai : null,
-          areaSqm: numArea,
+          areaSqm: numArea > 0 ? numArea : 0,
           landSqw: numLand,
-          bedrooms: Number(bedrooms) || 0,
+          bedrooms: numBedrooms,
           bathrooms: Number(bathrooms) || 0,
           parkingSpaces: Number(parkingSpaces) || 0,
           province: province.trim(),
@@ -941,6 +949,8 @@ export function PropertyFormModal({
       setSubmitting(false);
     }
   }
+
+  const hasBedrooms = (Number(bedrooms) || 0) > 0;
 
   return (
     <div className="fixed inset-0 z-50 bg-[#0B272B]/32 backdrop-blur-[6px] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
@@ -1250,18 +1260,24 @@ export function PropertyFormModal({
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-4">
               <div className="col-span-3 sm:col-span-2">
                 <label className="block text-xs font-medium text-zinc-800 mb-1">
-                  พื้นที่ใช้สอย (ตร.ม.) *
+                  พื้นที่ใช้สอย (ตร.ม.){hasBedrooms ? ' (ไม่บังคับ)' : ' *'}
                 </label>
                 <input
                   type="number"
-                  required
-                  min={0.01}
+                  required={!hasBedrooms}
+                  min={hasBedrooms ? 0 : 0.01}
                   step="any"
                   max={PROPERTY_LIMITS.areaMax}
+                  placeholder={hasBedrooms ? 'ไม่ระบุได้เมื่อมีห้องนอน' : 'ระบุพื้นที่ (ตร.ม.)'}
                   value={areaSqm}
                   onChange={(e) => handleAreaSqmChange(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white/60 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 tabular-nums focus:outline-none focus:bg-white/85 focus:border-[#1B4332]/70 transition-colors"
+                  className="w-full px-3 py-2 text-sm bg-white/60 backdrop-blur-md border border-white/80 rounded-xl text-zinc-900 placeholder:text-zinc-500 tabular-nums focus:outline-none focus:bg-white/85 focus:border-[#1B4332]/70 transition-colors"
                 />
+                {hasBedrooms && (
+                  <p className="mt-1 text-[11px] text-zinc-600">
+                    เว้นว่างได้ เนื่องจากระบุห้องนอนแล้ว
+                  </p>
+                )}
               </div>
               <div className="col-span-3 sm:col-span-4">
                 <label className="block text-xs font-medium text-zinc-800 mb-1">

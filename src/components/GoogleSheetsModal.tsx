@@ -1484,10 +1484,17 @@ export function GoogleSheetsModal({
                                             : ''}
                                         </span>
                                         <span>
-                                          พื้นที่: {row.input.areaSqm.toLocaleString('th-TH')} ตร.ม.
-                                          {row.input.landSqw > 0
-                                            ? ` (${formatThaiLandArea(row.input.landSqw)})`
-                                            : ''}
+                                          {row.input.areaSqm > 0
+                                            ? `พื้นที่: ${row.input.areaSqm.toLocaleString('th-TH')} ตร.ม.${
+                                                row.input.landSqw > 0
+                                                  ? ` (${formatThaiLandArea(row.input.landSqw)})`
+                                                  : ''
+                                              }`
+                                            : `${row.input.bedrooms} ห้องนอน${
+                                                row.input.landSqw > 0
+                                                  ? ` · ที่ดิน ${formatThaiLandArea(row.input.landSqw)}`
+                                                  : ''
+                                              }`}
                                         </span>
                                         <span>
                                           ทำเล: {row.input.district}, {row.input.province}

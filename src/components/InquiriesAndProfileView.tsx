@@ -69,6 +69,8 @@ interface InquiriesAndProfileViewProps {
     nextStatus?: 'confirmed' | 'waiting'
   ) => Promise<void>;
   onOpenPropertyById: (propertyId: string) => void;
+  focusInquiryId?: string | null;
+  onClearFocusInquiry?: () => void;
 }
 
 export function InquiriesAndProfileView({
@@ -78,6 +80,8 @@ export function InquiriesAndProfileView({
   onUpdateInquiryStatus,
   onUpdateInquiryDate,
   onOpenPropertyById,
+  focusInquiryId,
+  onClearFocusInquiry,
 }: InquiriesAndProfileViewProps) {
   const {
     user,
@@ -119,6 +123,24 @@ export function InquiriesAndProfileView({
   const handleClearCalendarRequest = useCallback(() => {
     setCalendarRequestInquiry(null);
   }, []);
+
+  useEffect(() => {
+    if (!focusInquiryId) return;
+    if (canManageListings) {
+      setTab('seller');
+    }
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.getElementById(`inquiry-card-${focusInquiryId}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 100);
+    const clearTimer = window.setTimeout(() => {
+      onClearFocusInquiry?.();
+    }, 4500);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [focusInquiryId, canManageListings, onClearFocusInquiry]);
 
   // Inline viewing date reschedule + confirmation workflow state (for 'confirmed' & 'waiting')
   const [editingDateInquiryId, setEditingDateInquiryId] = useState<string | null>(null);
@@ -452,10 +474,17 @@ export function InquiriesAndProfileView({
                 const hasConfirmedByInfo = Boolean(inq.confirmedByName?.trim());
                 const hasCompletedByInfo = Boolean(inq.completedByName?.trim());
 
+                const isFocused = focusInquiryId === inq.id;
+
                 return (
                   <div
                     key={inq.id}
-                    className="ios-glass-panel rounded-2xl p-5 space-y-3"
+                    id={`inquiry-card-${inq.id}`}
+                    className={`ios-glass-panel rounded-2xl p-5 space-y-3 transition-all duration-300 ${
+                      isFocused
+                        ? 'ring-2 ring-[#1B4332] bg-emerald-50/75 shadow-[0_14px_34px_-12px_rgba(27,67,50,0.38)]'
+                        : ''
+                    }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
@@ -18,6 +18,7 @@ import {
   auth,
   db,
   googleCalendarProvider,
+  googleDriveProvider,
   googleProvider,
   googleSheetsProvider,
   handleFirestoreError,
@@ -39,6 +40,7 @@ interface FirebaseContextValue {
   userPublic: UserPublic | null;
   userPrivate: UserPrivate | null;
   authReady: boolean;
+  roleReady: boolean;
   userRole: EffectiveRole;
   isAdmin: boolean;
   isPrimaryAdmin: boolean;
@@ -50,6 +52,8 @@ interface FirebaseContextValue {
   sheetsAccessToken: string | null;
   isConnectingCalendar: boolean;
   calendarAccessToken: string | null;
+  isConnectingDrive: boolean;
+  driveAccessToken: string | null;
   authError: string | null;
   clearAuthError: () => void;
   signInWithGoogle: () => Promise<void>;
@@ -57,6 +61,8 @@ interface FirebaseContextValue {
   clearSheetsAccessToken: () => void;
   connectGoogleCalendar: () => Promise<string | null>;
   clearCalendarAccessToken: () => void;
+  connectGoogleDrive: () => Promise<string | null>;
+  clearDriveAccessToken: () => void;
   signOutUser: () => Promise<void>;
   updatePrivateContact: (phone: string, preferredProvince: string) => Promise<void>;
 }
@@ -66,6 +72,7 @@ const FirebaseContext = createContext<FirebaseContextValue | undefined>(undefine
 // In-memory access token caches (never persisted to localStorage or sessionStorage)
 let cachedSheetsAccessToken: string | null = null;
 let cachedCalendarAccessToken: string | null = null;
+let cachedDriveAccessToken: string | null = null;
 
 export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -73,6 +80,9 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [userPrivate, setUserPrivate] = useState<UserPrivate | null>(null);
   const [coAdminUid, setCoAdminUid] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [userProfileLoaded, setUserProfileLoaded] = useState(false);
+  const [coAdminLoaded, setCoAdminLoaded] = useState(false);
+  const syncedProfileUidRef = useRef<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isConnectingSheets, setIsConnectingSheets] = useState(false);
   const [sheetsAccessToken, setSheetsAccessToken] = useState<string | null>(
@@ -81,6 +91,10 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [isConnectingCalendar, setIsConnectingCalendar] = useState(false);
   const [calendarAccessToken, setCalendarAccessToken] = useState<string | null>(
     cachedCalendarAccessToken
+  );
+  const [isConnectingDrive, setIsConnectingDrive] = useState(false);
+  const [driveAccessToken, setDriveAccessToken] = useState<string | null>(
+    cachedDriveAccessToken
   );
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -107,11 +121,14 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         });
       } else {
-        await updateDoc(publicRef, {
-          displayName: safeName,
-          photoURL: safePhoto,
-          updatedAt: serverTimestamp(),
-        });
+        const existing = publicSnap.data() as Partial<UserPublic>;
+        if (existing.displayName !== safeName || (existing.photoURL ?? '') !== safePhoto) {
+          await updateDoc(publicRef, {
+            displayName: safeName,
+            photoURL: safePhoto,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}`);
@@ -128,10 +145,13 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         });
       } else {
-        await updateDoc(privateRef, {
-          email: safeEmail,
-          updatedAt: serverTimestamp(),
-        });
+        const existing = privateSnap.data() as Partial<UserPrivate>;
+        if ((existing.email ?? '') !== safeEmail) {
+          await updateDoc(privateRef, {
+            email: safeEmail,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}/private/info`);
@@ -142,22 +162,29 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (!nextUser) {
+        syncedProfileUidRef.current = null;
         cachedSheetsAccessToken = null;
         cachedCalendarAccessToken = null;
+        cachedDriveAccessToken = null;
         setSheetsAccessToken(null);
         setCalendarAccessToken(null);
+        setDriveAccessToken(null);
         setUserPublic(null);
         setUserPrivate(null);
         setCoAdminUid(null);
+        setUserProfileLoaded(false);
+        setCoAdminLoaded(false);
         setAuthReady(true);
         return;
       }
 
       setAuthReady(true);
-      if (nextUser.emailVerified) {
+      if (nextUser.emailVerified && syncedProfileUidRef.current !== nextUser.uid) {
+        syncedProfileUidRef.current = nextUser.uid;
         try {
           await ensureUserProfiles(nextUser);
         } catch (err) {
+          syncedProfileUidRef.current = null;
           console.error('Profile sync failed:', err);
         }
       }
@@ -166,11 +193,18 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, [ensureUserProfiles]);
 
-  useEffect(() => {
-    if (!authReady || !user) return;
+  const userId = user?.uid ?? null;
+  const userEmailVerified = Boolean(user?.emailVerified);
 
-    const publicRef = doc(db, 'users', user.uid);
-    const privateRef = doc(db, 'users', user.uid, 'private', 'info');
+  useEffect(() => {
+    if (!authReady || !userId) {
+      setUserProfileLoaded(false);
+      return;
+    }
+
+    setUserProfileLoaded(false);
+    const publicRef = doc(db, 'users', userId);
+    const privateRef = doc(db, 'users', userId, 'private', 'info');
 
     const unsubPublic = onSnapshot(
       publicRef,
@@ -178,8 +212,12 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         if (snap.exists()) {
           setUserPublic(snap.data() as UserPublic);
         }
+        setUserProfileLoaded(true);
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${user.uid}`)
+      (err) => {
+        setUserProfileLoaded(true);
+        handleFirestoreError(err, OperationType.GET, `users/${userId}`);
+      }
     );
 
     const unsubPrivate = onSnapshot(
@@ -189,14 +227,14 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           setUserPrivate(snap.data() as UserPrivate);
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${user.uid}/private/info`)
+      (err) => handleFirestoreError(err, OperationType.GET, `users/${userId}/private/info`)
     );
 
     return () => {
       unsubPublic();
       unsubPrivate();
     };
-  }, [authReady, user]);
+  }, [authReady, userId]);
 
   const isPrimaryAdmin = Boolean(
     user &&
@@ -205,16 +243,19 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) {
+    if (!authReady || !userId || !userEmailVerified) {
       setCoAdminUid(null);
+      setCoAdminLoaded(false);
       return;
     }
     const shouldCheckCoAdmin = isPrimaryAdmin || userPublic?.role === 'admin';
     if (!shouldCheckCoAdmin) {
       setCoAdminUid(null);
+      setCoAdminLoaded(true);
       return;
     }
 
+    setCoAdminLoaded(false);
     const coAdminRef = doc(db, 'admins', 'coAdmin');
     const unsubCoAdmin = onSnapshot(
       coAdminRef,
@@ -225,14 +266,16 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         } else {
           setCoAdminUid(null);
         }
+        setCoAdminLoaded(true);
       },
       () => {
         setCoAdminUid(null);
+        setCoAdminLoaded(true);
       }
     );
 
     return () => unsubCoAdmin();
-  }, [authReady, user, isPrimaryAdmin, userPublic?.role]);
+  }, [authReady, userId, userEmailVerified, isPrimaryAdmin, userPublic?.role]);
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
@@ -321,12 +364,48 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const clearDriveAccessToken = useCallback(() => {
+    cachedDriveAccessToken = null;
+    setDriveAccessToken(null);
+  }, []);
+
+  const connectGoogleDrive = useCallback(async (): Promise<string | null> => {
+    setAuthError(null);
+    setIsConnectingDrive(true);
+    try {
+      const result = await signInWithPopup(auth, googleDriveProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (!credential?.accessToken) {
+        throw new Error('ไม่สามารถรับสิทธิ์เข้าถึง Google Drive ได้ กรุณาลองใหม่อีกครั้ง');
+      }
+      cachedDriveAccessToken = credential.accessToken;
+      setDriveAccessToken(credential.accessToken);
+      return credential.accessToken;
+    } catch (error: unknown) {
+      const code = (error as { code?: string })?.code;
+      if (code === 'auth/popup-closed-by-user') {
+        throw new Error('คุณปิดหน้าต่างยืนยันสิทธิ์ Google ก่อนดำเนินการเสร็จสิ้น');
+      }
+      if (code === 'auth/popup-blocked') {
+        throw new Error('เบราว์เซอร์บล็อกป๊อปอัป กรุณาอนุญาตป๊อปอัปเพื่อเชื่อมต่อ Google Drive');
+      }
+      if (error instanceof Error && error.message) {
+        throw error;
+      }
+      throw new Error('ไม่สามารถเชื่อมต่อกับ Google Drive ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setIsConnectingDrive(false);
+    }
+  }, []);
+
   const signOutUser = useCallback(async () => {
     setAuthError(null);
     cachedSheetsAccessToken = null;
     cachedCalendarAccessToken = null;
+    cachedDriveAccessToken = null;
     setSheetsAccessToken(null);
     setCalendarAccessToken(null);
+    setDriveAccessToken(null);
     await signOut(auth);
   }, []);
 
@@ -363,6 +442,11 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   );
   const canManageListings = isAdmin || isAgent;
   const userRole: EffectiveRole = normalizeUserRole(userPublic?.role, isAdmin);
+  const roleReady = !authReady
+    ? false
+    : !user || isPrimaryAdmin
+    ? true
+    : userProfileLoaded && (userPublic?.role !== 'admin' || coAdminLoaded);
 
   return (
     <FirebaseContext.Provider
@@ -371,6 +455,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         userPublic,
         userPrivate,
         authReady,
+        roleReady,
         userRole,
         isAdmin,
         isPrimaryAdmin,
@@ -382,6 +467,8 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         sheetsAccessToken,
         isConnectingCalendar,
         calendarAccessToken,
+        isConnectingDrive,
+        driveAccessToken,
         authError,
         clearAuthError: () => setAuthError(null),
         signInWithGoogle,
@@ -389,6 +476,8 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         clearSheetsAccessToken,
         connectGoogleCalendar,
         clearCalendarAccessToken,
+        connectGoogleDrive,
+        clearDriveAccessToken,
         signOutUser,
         updatePrivateContact,
       }}

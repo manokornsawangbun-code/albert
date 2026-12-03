@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { Building2, ChevronLeft, ChevronRight, EyeOff, Heart } from 'lucide-react';
+import { Building2, Check, ChevronLeft, ChevronRight, EyeOff, Heart } from 'lucide-react';
 import {
   formatThaiLandArea,
   formatTHB,
@@ -15,6 +15,10 @@ interface PropertyCardProps {
   isFavorited: boolean;
   onSelect: (property: PropertyListing) => void;
   onToggleFavorite: (property: PropertyListing) => void;
+  selectable?: boolean;
+  bulkSelectMode?: boolean;
+  isSelected?: boolean;
+  onToggleSelect?: (propertyId: string) => void;
 }
 
 export function PropertyCard({
@@ -22,6 +26,10 @@ export function PropertyCard({
   isFavorited,
   onSelect,
   onToggleFavorite,
+  selectable = false,
+  bulkSelectMode = false,
+  isSelected = false,
+  onToggleSelect,
 }: PropertyCardProps) {
   const gallery = useMemo(() => getPropertyGallery(property), [property]);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -55,10 +63,20 @@ export function PropertyCard({
 
   return (
     <article
-      onClick={() => onSelect(property)}
+      onClick={() => {
+        if (selectable && bulkSelectMode && onToggleSelect) {
+          onToggleSelect(property.id);
+          return;
+        }
+        onSelect(property);
+      }}
       onMouseEnter={() => setIsHovering(true)}
       onMouseLeave={() => setIsHovering(false)}
-      className="group ios-glass-panel rounded-2xl overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg cursor-pointer flex flex-col"
+      className={`group ios-glass-panel rounded-2xl overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg cursor-pointer flex flex-col ${
+        isSelected
+          ? 'ring-2 ring-[#1B4332] ring-offset-2 ring-offset-[#EEF7F6] shadow-md'
+          : ''
+      }`}
     >
       {/* 4:3 Auto-Looping Property Image Slideshow */}
       <div className="relative aspect-[4/3] bg-stone-100 overflow-hidden">
@@ -101,11 +119,41 @@ export function PropertyCard({
           </div>
         )}
 
-        {property.visibility === 'hidden' && (
-          <span className="absolute top-3 left-3 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900/85 text-white text-[11px] font-medium">
-            <EyeOff className="w-3 h-3" />
-            <span>ซ่อนจากคนทั่วไป</span>
-          </span>
+        {(selectable || property.visibility === 'hidden') && (
+          <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
+            {selectable && onToggleSelect && (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={isSelected}
+                aria-label={
+                  isSelected
+                    ? `ยกเลิกเลือก ${property.title}`
+                    : `เลือก ${property.title} เพื่อจัดการพร้อมกัน`
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSelect(property.id);
+                }}
+                className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-all cursor-pointer shadow-sm ${
+                  isSelected
+                    ? 'bg-[#1B4332] border-[#1B4332] text-white scale-105'
+                    : bulkSelectMode
+                    ? 'bg-white/95 border-[#1B4332]/50 text-transparent hover:border-[#1B4332]'
+                    : 'bg-white/85 backdrop-blur-md border-white/90 text-transparent opacity-85 group-hover:opacity-100 hover:border-[#1B4332]'
+                }`}
+              >
+                <Check className="w-4 h-4 stroke-[2.75]" />
+              </button>
+            )}
+
+            {property.visibility === 'hidden' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900/85 text-white text-[11px] font-medium">
+                <EyeOff className="w-3 h-3" />
+                <span>ซ่อนจากคนทั่วไป</span>
+              </span>
+            )}
+          </div>
         )}
 
         <button
@@ -241,10 +289,18 @@ export function PropertyCard({
             )}
           </div>
           <p className="text-xs text-zinc-500 tabular-nums text-right leading-snug shrink-0">
-            <span className="block whitespace-nowrap">
-              {property.bedrooms > 0 ? `${property.bedrooms} นอน · ` : ''}
-              {property.areaSqm.toLocaleString('th-TH')} ตร.ม.
-            </span>
+            {(property.bedrooms > 0 || property.areaSqm > 0) && (
+              <span className="block whitespace-nowrap">
+                {[
+                  property.bedrooms > 0 ? `${property.bedrooms} นอน` : null,
+                  property.areaSqm > 0
+                    ? `${property.areaSqm.toLocaleString('th-TH')} ตร.ม.`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            )}
             {property.landSqw > 0 && (
               <span className="block text-[11px] font-medium text-zinc-600 whitespace-nowrap">
                 {formatThaiLandArea(property.landSqw)}

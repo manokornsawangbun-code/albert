@@ -129,9 +129,10 @@ service cloud.firestore {
         && data.visibility is string && data.visibility in ['public', 'hidden']
         && data.price is number && data.price >= 0 && data.price <= 10000000000
         && (!('pricePerRai' in data) || (data.pricePerRai is number && data.pricePerRai > 0 && data.pricePerRai <= 10000000000))
-        && data.areaSqm is number && data.areaSqm > 0 && data.areaSqm <= 1000000
+        && data.areaSqm is number && data.areaSqm >= 0 && data.areaSqm <= 1000000
         && data.landSqw is number && data.landSqw >= 0 && data.landSqw <= 1000000
         && data.bedrooms is number && data.bedrooms >= 0 && data.bedrooms <= 50
+        && (data.areaSqm > 0 || data.bedrooms > 0)
         && data.bathrooms is number && data.bathrooms >= 0 && data.bathrooms <= 50
         && data.parkingSpaces is number && data.parkingSpaces >= 0 && data.parkingSpaces <= 50
         && data.province is string && data.province.size() >= 2 && data.province.size() <= 80

@@ -3,6 +3,7 @@
   "appId": "1:522270321075:web:164733d1300e62e41103c6",
   "apiKey": "AIzaSyB_F_CSHFEFcTHsZWslz4HsIIVonvmzhJY",
   "authDomain": "mod-property.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-344942c5-b7e7-4e30-8a4c-30cc69c3789d",
   "storageBucket": "mod-property.firebasestorage.app",
   "messagingSenderId": "522270321075",
   "measurementId": "",

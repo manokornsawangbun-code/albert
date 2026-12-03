@@ -3,6 +3,7 @@ import {
   CalendarCheck,
   Download,
   FileSpreadsheet,
+  HardDrive,
   LogOut,
   Menu,
   PlusCircle,
@@ -22,6 +23,7 @@ interface NavbarProps {
   onOpenCreateProperty: () => void;
   onOpenGoogleSheets: () => void;
   onOpenImportGoogleSheets?: () => void;
+  onOpenGoogleDrive?: () => void;
   isSheetsLinked?: boolean;
   favoritesCount: number;
   pendingInquiriesCount: number;
@@ -34,6 +36,7 @@ export function Navbar({
   onOpenCreateProperty,
   onOpenGoogleSheets,
   onOpenImportGoogleSheets,
+  onOpenGoogleDrive,
   isSheetsLinked = false,
   favoritesCount,
   pendingInquiriesCount,
@@ -153,6 +156,17 @@ export function Navbar({
 
         {/* Zone 3: Google Sheets & Account Action */}
         <div className="flex items-center gap-2.5 shrink-0">
+          {canManageListings && onOpenGoogleDrive && (
+            <button
+              type="button"
+              onClick={onOpenGoogleDrive}
+              title="จัดการไฟล์และโฟลเดอร์โครงการใน Google Drive"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-900 ios-glass-subtle hover:bg-white/75 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <HardDrive className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span>Google Drive</span>
+            </button>
+          )}
           {isAdmin && (
             <button
               type="button"
@@ -247,6 +261,19 @@ export function Navbar({
                     >
                       <PlusCircle className="w-4 h-4 text-[#1B4332] shrink-0" />
                       <span className="truncate">ลงประกาศขายอสังหาริมทรัพย์</span>
+                    </button>
+                  )}
+                  {canManageListings && onOpenGoogleDrive && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenGoogleDrive();
+                      }}
+                      className="w-full flex items-center gap-2.5 text-left px-3 py-2.5 rounded-xl text-[13px] font-medium text-blue-950 bg-blue-50/80 hover:bg-blue-100/80 border border-blue-600/20 hover:border-blue-600/40 shadow-2xs active:scale-[0.99] transition-all cursor-pointer"
+                    >
+                      <HardDrive className="w-4 h-4 text-blue-600 shrink-0" />
+                      <span className="truncate">จัดการไฟล์และเอกสาร (Google Drive)</span>
                     </button>
                   )}
                   {isAdmin && onOpenImportGoogleSheets && (
@@ -362,6 +389,19 @@ export function Navbar({
               className="text-left py-2 text-sm font-medium text-[#1B4332]"
             >
               จัดการสิทธิ์ผู้ใช้
+            </button>
+          )}
+          {canManageListings && onOpenGoogleDrive && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenGoogleDrive();
+                setMobileNavOpen(false);
+              }}
+              className="inline-flex items-center gap-2 text-left py-2 text-sm font-medium text-blue-700"
+            >
+              <HardDrive className="w-4 h-4" />
+              <span>จัดการไฟล์ Google Drive</span>
             </button>
           )}
           {isAdmin && (
